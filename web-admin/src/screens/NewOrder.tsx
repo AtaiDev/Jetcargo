@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { apiError } from "../api/client";
-import { createOrder, getCustomer, getSettings, listCustomers, type CustomerCard, type CustomerRow, type Item } from "../api/domain";
+import { createCustomer, createOrder, getCustomer, getSettings, listCustomers, type CustomerCard, type CustomerRow, type Item } from "../api/domain";
 import { MONO, css, mix } from "../design/css";
 import { I_ARROW_RIGHT, I_BOX, I_CLOSE, I_PLUS, Svg } from "../design/icons";
 import { Page } from "../design/table";
@@ -160,6 +160,26 @@ export default function NewOrder({ isDesktop, toast }: { isDesktop: boolean; toa
     setNewMode(false);
     setNewName("");
     setNewPhone("");
+  };
+  const [creating, setCreating] = useState(false);
+  const createNew = async () => {
+    if (creating) return;
+    if (!newName.trim()) {
+      toast("error", "Впишите имя клиента");
+      nameRef.current?.focus();
+      return;
+    }
+    setCreating(true);
+    try {
+      const c = await createCustomer({ name: newName.trim(), phone: newPhone.trim() });
+      toast("success", `Клиент «${c.name}» создан`);
+      emit("cargo:changed");
+      pickCustomer(c.id);
+    } catch (e) {
+      toast("error", apiError(e));
+    } finally {
+      setCreating(false);
+    }
   };
 
   // --- Товары: список и строка быстрого ввода ---
@@ -471,8 +491,13 @@ export default function NewOrder({ isDesktop, toast }: { isDesktop: boolean; toa
             {/* --- 1. Клиент --- */}
             <section className="ov-card no-card">
               <div className={"no-ch" + (customer ? " picked" : !newMode ? " find" : "")}>
-                {!customer && <span className={"no-step" + (who ? " done" : "")}>{who ? <Svg paths={[["path", { d: "M20 6 9 17l-5-5" }]]} size={12} sw={3} /> : "1"}</span>}
+                {!customer && <span className={"no-step" + (who ? " done" : "")}>{who ? <Svg paths={[["path", { d: "M20 6 9 17l-5-5", pathLength: 1 }]]} size={12} sw={3} /> : "1"}</span>}
                 {!customer && <b>Клиент</b>}
+                {!customer && newMode && (
+                  <button type="button" className="no-ch-x" onClick={cancelNew} title="Назад к поиску" aria-label="Назад к поиску">
+                    <Svg paths={I_CLOSE} size={14} sw={2.4} />
+                  </button>
+                )}
                 {customer && (
                   <div className="no-row">
                     <span className="no-row-who">
@@ -542,11 +567,11 @@ export default function NewOrder({ isDesktop, toast }: { isDesktop: boolean; toa
                     <div ref={phoneBox} className="no-phone">
                       <PhoneInput value={newPhone} onChange={setNewPhone} height={44} />
                     </div>
-                    <button type="button" className="no-btn" onClick={cancelNew}>
-                      Найти в базе
+                    <button type="button" className={"no-btn no-create" + (creating ? " busy" : "")} onClick={createNew} disabled={creating}>
+                      <Svg paths={[["path", { d: "M20 6 9 17l-5-5" }]]} size={14} sw={2.6} />
+                      {creating ? "Создаю…" : "Создать"}
                     </button>
                   </div>
-                  <small className="no-note">Новый клиент · если такой номер уже есть в базе, заказ добавится к этому клиенту</small>
                 </div>
               ) : (
                 recent.length > 0 && (

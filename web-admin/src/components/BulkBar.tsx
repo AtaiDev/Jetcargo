@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { apiError } from "../api/client";
 import { bulkPay, bulkStatus, type BulkStatusResult, type Item, type ItemStatus } from "../api/domain";
-import { MONO, css, mix } from "../design/css";
+import { css } from "../design/css";
 
 const NUM = "font-variant-numeric:tabular-nums;letter-spacing:-.01em";
 import { Icon } from "../design/icons";
@@ -56,7 +56,27 @@ export default function BulkBar({
 }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
-  const chosen = items.filter((i) => selected.has(i.id));
+  const live = items.filter((i) => selected.has(i.id));
+  // Пока панель уезжает — показываем последний выбор, чтобы она не опустела на глазах.
+  const [snap, setSnap] = useState<Item[]>([]);
+  const [leaving, setLeaving] = useState(false);
+  const liveKey = live.map((i) => i.id).join(",");
+  useEffect(() => {
+    if (live.length) {
+      setSnap(live);
+      setLeaving(false);
+      return;
+    }
+    if (!snap.length) return;
+    setLeaving(true);
+    const t = window.setTimeout(() => {
+      setSnap([]);
+      setLeaving(false);
+    }, 320);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey]);
+  const chosen = live.length ? live : snap;
   if (!chosen.length && !pending) return null;
 
   const ids = chosen.map((i) => i.id);
@@ -106,53 +126,45 @@ export default function BulkBar({
   }
 
   const statusBtn = (s: ItemStatus) => (
-    <HButton
-      key={s}
-      disabled={busy}
-      onClick={() => prepareStatus(s)}
-      s={`height:32px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;font-size:12.5px;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap`}
-      hover="background:rgba(255,255,255,.18)"
-    >
-      <span style={mix("width:7px;height:7px;border-radius:50%", { background: ST[s].dot })} />→ {STATUS_LABEL[s]}
-    </HButton>
+    <button key={s} type="button" className="bk-btn" disabled={busy || leaving} onClick={() => prepareStatus(s)}>
+      <span className="bk-dot" style={{ background: ST[s].dot }} />
+      {STATUS_LABEL[s]}
+    </button>
   );
 
   return (
     <>
       {chosen.length > 0 && (
-        // Внешний слой на всю ширину центрирует панель; сама панель двигается только
-        // по вертикали — поэтому при появлении нет рывка вбок.
-        <div style={css("position:fixed;left:0;right:0;bottom:22px;z-index:50;display:flex;justify-content:center;padding:0 16px;pointer-events:none")}>
-        <div
-          style={css(
-            "pointer-events:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:100%;padding:10px 12px 10px 16px;border-radius:12px;background:var(--toast-bg);color:#fff;box-shadow:0 14px 40px rgba(0,0,0,.28);animation:barIn .28s cubic-bezier(.2,.8,.2,1) both"
-          )}
-        >
-          <span style={css("font-size:13px;font-weight:600;white-space:nowrap")}>Выбрано: {chosen.length}</span>
-          <span style={css("font-size:12px;opacity:.75;white-space:nowrap;" + MONO)}>
-            {som(sum)}
-            {debt > 0 ? ` · долг ${som(debt)}` : ""}
-          </span>
-          <span style={css("width:1px;height:22px;background:rgba(255,255,255,.2)")} />
-          {(["in_stock", "issued", "ordered"] as ItemStatus[]).map(statusBtn)}
-          {debt > 0 && (
-            <HButton
-              disabled={busy}
-              onClick={preparePay}
-              s="height:32px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(53,164,106,.35);color:#fff;font-size:12.5px;cursor:pointer;white-space:nowrap"
-              hover="background:rgba(53,164,106,.55)"
-            >
-              ✓ Отметить оплаченными
-            </HButton>
-          )}
-          <HButton
-            onClick={onClear}
-            s="height:32px;padding:0 10px;border:none;background:transparent;color:rgba(255,255,255,.7);font-size:12.5px;cursor:pointer;white-space:nowrap"
-            hover="color:#fff"
-          >
-            ✕ Снять
-          </HButton>
-        </div>
+        // Внешний слой на всю ширину центрирует панель; сама панель двигается только по вертикали.
+        <div className="bk-wrap">
+          <div className={"bk-bar" + (leaving ? " out" : "")} role="toolbar" aria-label="Действия с выбранными">
+            <span className="bk-count">
+              <b key={chosen.length}>{chosen.length}</b>
+            </span>
+            <span className="bk-info">
+              <b>Выбрано</b>
+              <small>
+                {som(sum)}
+                {debt > 0 ? <em> · долг {som(debt)}</em> : null}
+              </small>
+            </span>
+            <span className="bk-sep" />
+            <span className="bk-lbl">Перевести в</span>
+            <span className="bk-group">{(["in_stock", "issued", "ordered"] as ItemStatus[]).map(statusBtn)}</span>
+            {debt > 0 && (
+              <button type="button" className="bk-btn bk-pay" disabled={busy || leaving} onClick={preparePay}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                Оплачено
+              </button>
+            )}
+            <button type="button" className="bk-x" onClick={onClear} title="Снять выбор" aria-label="Снять выбор">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
         </div>
       )}
 
@@ -165,11 +177,6 @@ export default function BulkBar({
 
 const TONE_OF: Record<ItemStatus, ModalTone> = { ordered: "amber", in_stock: "accent", issued: "green" };
 const ICON_OF: Record<ItemStatus, string> = { ordered: "orders", in_stock: "receive", issued: "issue" };
-const WHAT_HAPPENS: Record<ItemStatus, string> = {
-  issued: "Оформится выдача — по одной на клиента: товары уйдут со склада и появятся в истории выдач.",
-  in_stock: "Товары отметятся как принятые на склад — их можно будет выдать клиентам.",
-  ordered: "Товары вернутся в статус «Заказан» — как будто ещё не приехали.",
-};
 /** Подсказка, когда ни один товар не подошёл. */
 const CAN_DO: Record<ItemStatus, string> = {
   issued: "Выдать можно только товары, которые лежат на складе. Сначала примите их на «Приёме товара».",
@@ -219,7 +226,7 @@ function BulkModal({ pending, chosen, onClose, onRun }: { pending: Pending; chos
           </>
         }
       >
-        <div className="mf-body">
+        <div className="mf-body mf-cust bkm">
           <div className="mf-card" style={css("justify-content:space-between")}>
             <span style={css("font-size:12.5px;color:var(--text-3)")}>Будет записано оплат на</span>
             <span style={css(NUM + ";font-size:22px;font-weight:500;color:var(--green)")}>{som(pending.amount)}</span>
@@ -284,98 +291,67 @@ function BulkModal({ pending, chosen, onClose, onRun }: { pending: Pending; chos
         )
       }
     >
-      <div className="mf-body">
-        {/* Итоги — когда менять нечего, они не нужны: всё объясняют причины ниже */}
-        {n > 0 && (
-          <div className="bk-stats">
-            <div className="bk-stat">
-              <span className="bk-stat-l">Изменится</span>
-              <span className="bk-stat-v" style={{ color: n ? ST[status].fg : "var(--text-4)" }}>
-                {n}
-              </span>
-            </div>
-            <div className="bk-stat">
-              <span className="bk-stat-l">Пропустится</span>
-              <span className="bk-stat-v" style={{ color: check.skipped.length ? "var(--text-2)" : "var(--text-4)" }}>
-                {check.skipped.length}
-              </span>
-            </div>
-            {status === "issued" ? (
-              <div className="bk-stat">
-                <span className="bk-stat-l">Останется долг</span>
-                <span className="bk-stat-v" style={{ color: check.debt > 0 ? "var(--amber)" : "var(--green)" }}>
-                  {check.debt > 0 ? som(check.debt) : "нет"}
-                </span>
-              </div>
-            ) : (
-              <div className="bk-stat">
-                <span className="bk-stat-l">На сумму</span>
-                <span className="bk-stat-v">{som(sum)}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Что изменится: было → станет */}
+      <div className="mf-body mf-cust bkm">
+        {/* Список товаров: имя и клиент слева, код справа */}
         {n > 0 && moving.length > 0 && (
-          <div>
-            <div className="bk-label">Что изменится</div>
-            <div className="bk-list thin-scroll">
-              {moving.map((i) => (
-                <div key={i.id} className="bk-row">
-                  <ItemName i={i} />
-                  <span className="bk-flow">
-                    <Dot c={ST[i.stage ?? i.status].dot} />
-                    {ST[i.stage ?? i.status].label}
-                    <span style={css("color:var(--text-4)")}>→</span>
-                    <Dot c={ST[status].dot} />
-                    <span style={{ color: ST[status].fg }}>{STATUS_LABEL[status]}</span>
-                  </span>
-                  <span style={css(NUM + ";font-size:13px;font-weight:500;color:var(--text);white-space:nowrap;text-align:right")}>{som(i.sale)}</span>
-                </div>
-              ))}
-            </div>
+          <div className="bkl thin-scroll">
+            {moving.map((i, k) => (
+              <div key={i.id} className="bkl-row" style={{ animationDelay: `${0.08 + Math.min(k, 6) * 0.04}s` }}>
+                <span className="bkl-av">{(i.name.trim()[0] ?? "•").toUpperCase()}</span>
+                <span className="bkl-t">
+                  <b>{i.name}</b>
+                  <small>
+                    {i.customer_name} · {som(i.sale)}
+                  </small>
+                </span>
+                {i.code ? <span className="bkl-code">{i.code}</span> : <span className="bkl-code sk" aria-label="без кода" />}
+              </div>
+            ))}
           </div>
         )}
 
         {/* Пропущенные — с причинами */}
-        {check.skipped.length > 0 && (
-          <div>
-            <div className="bk-label">{n ? "Пропустятся" : "Почему"}</div>
-            {/* Сводка причин — чтобы с первого взгляда было ясно, что мешает */}
-            <div className="bk-why">
-              {[...check.skipped.reduce((m, s) => m.set(s.reason, (m.get(s.reason) ?? 0) + 1), new Map<string, number>())].map(([reason, k]) => (
-                <span key={reason} className="bk-why-chip">
-                  {reason}
-                  <b>{k}</b>
-                </span>
-              ))}
-            </div>
-            <div className="bk-list bk-skip thin-scroll">
-              {check.skipped.map((s) => (
-                <div key={s.id} className="bk-row" style={css("grid-template-columns:minmax(0,1fr) auto")}>
-                  <span style={css("min-width:0;font-size:13px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{s.name}</span>
-                  <span className="bk-reason">{s.reason}</span>
+        {check.skipped.length > 0 && (() => {
+          const reasons = [...check.skipped.reduce((m, x) => m.set(x.reason, (m.get(x.reason) ?? 0) + 1), new Map<string, number>())];
+          return (
+            <div className="bks">
+              {reasons.length > 1 && (
+                <div className="bks-chips">
+                  {reasons.map(([reason, k]) => (
+                    <span key={reason}>
+                      {reason}
+                      <b>{k}</b>
+                    </span>
+                  ))}
                 </div>
-              ))}
+              )}
+              <div className="bks-list thin-scroll">
+                {check.skipped.map((x, k) => (
+                  <div key={x.id} className="bks-row" style={{ animationDelay: `${0.08 + Math.min(k, 6) * 0.04}s` }}>
+                    <span className="bkl-av">{(x.name.trim()[0] ?? "•").toUpperCase()}</span>
+                    <b>{x.name}</b>
+                    {reasons.length > 1 && <small>{x.reason}</small>}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
-        {status === "issued" && check.debt > 0 && n > 0 && (
-          <div className="bk-warn">
-            У выдаваемых товаров останется долг <b>{som(check.debt)}</b> — он сохранится у клиентов, принять оплату можно позже.
-          </div>
-        )}
         {status === "issued" && (check.weight_som ?? 0) > 0 && n > 0 && (
           <div className="bk-warn" style={css("background:var(--violet-tint);color:var(--violet)")}>
             Вместе с выдачей берётся вес по уведомлениям: <b>{som(check.weight_som ?? 0)}</b> — отметится как оплаченный сразу.
           </div>
         )}
-        {n > 0 ? (
-          <div className="mf-hint">{WHAT_HAPPENS[status]}</div>
-        ) : (
-          <div className="mf-hint">{CAN_DO[status]}</div>
+        {n === 0 && (
+          <div className="bks-tip">
+            <span aria-hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z" />
+              </svg>
+            </span>
+            {CAN_DO[status]}
+          </div>
         )}
         <ModalError text={error} />
       </div>
@@ -395,7 +371,6 @@ function ItemName({ i }: { i: Item }) {
   );
 }
 
-const Dot = ({ c }: { c: string }) => <span style={mix("width:7px;height:7px;border-radius:50%;flex:none", { background: c })} />;
 
 function plural(n: number, one: string, few: string, many: string): string {
   const a = n % 10;
