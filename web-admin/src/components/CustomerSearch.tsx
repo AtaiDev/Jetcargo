@@ -235,11 +235,12 @@ export default function CustomerSearch({
               action={
                 <HButton
                   onClick={create}
-                  s="display:inline-flex;align-items:center;gap:7px;max-width:100%;height:36px;padding:0 14px;border:1px solid var(--accent-border);border-radius:9px;background:var(--accent-tint);color:var(--accent-strong);font-size:12.5px;font-weight:600;cursor:pointer"
-                  hover="background:var(--accent);color:#fff;border-color:var(--accent)"
+                  className="cs-create"
+                  s=""
+                  hover=""
                 >
-                  <span style={css("display:flex;flex:none")}>
-                    <Svg paths={I_PLUS} size={14} sw={2.4} />
+                  <span className="cs-create-ic">
+                    <Svg paths={I_PLUS} size={13} sw={2.6} />
                   </span>
                   <span style={css("overflow:hidden;text-overflow:ellipsis;white-space:nowrap")}>
                     {phone ? `Создать клиента с номером ${fullPhone(localDigits(typed))}` : `Создать клиента «${capFirst(typed)}»`}
@@ -352,27 +353,22 @@ function State({
   tone?: "danger";
 }) {
   return (
-    <div role="status" style={css("padding:22px 18px 18px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px")}>
-      <span
-        style={mix("width:46px;height:46px;border-radius:50%;display:grid;place-items:center;margin-bottom:4px;position:relative", {
-          background: tone ? "var(--danger-tint)" : "var(--hover)",
-          color: tone ? "var(--danger)" : "var(--text-3)",
-        })}
-      >
-        <Svg paths={icon} size={20} sw={2} />
+    <div role="status" className={"cs-state" + (tone ? " err" : "")}>
+      <span className="cs-state-ic" aria-hidden>
+        <i />
+        <i />
+        <span className="cs-state-core">
+          <Svg paths={icon} size={20} sw={2} />
+        </span>
         {!tone && (
-          <span
-            style={css(
-              "position:absolute;right:-2px;bottom:-2px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--surface);color:var(--text-4);box-shadow:0 0 0 1px var(--border)"
-            )}
-          >
-            <Svg paths={I_CLOSE} size={10} sw={3} />
+          <span className="cs-state-x">
+            <Svg paths={I_CLOSE} size={9} sw={3} />
           </span>
         )}
       </span>
-      <div style={css("font-size:14px;font-weight:700;color:var(--text)")}>{title}</div>
-      <div style={css("font-size:12.5px;line-height:1.5;color:var(--text-3);max-width:380px")}>{text}</div>
-      {action && <div style={css("margin-top:8px;max-width:100%")}>{action}</div>}
+      <div className="cs-state-t">{title}</div>
+      <div className="cs-state-d">{text}</div>
+      {action && <div className="cs-state-a">{action}</div>}
     </div>
   );
 }

@@ -19,7 +19,7 @@ import { Confirm } from "../components/cargo";
 import CountUp from "../design/CountUp";
 import { I_CHECK, I_SEARCH, Svg } from "../design/icons";
 import { Page } from "../design/table";
-import { HButton, ModalError, ModalShell, btnPrimary, useModalClose } from "../design/ui";
+import { HButton, ModalError, ModalShell, btnGhost, btnPrimary, useModalClose } from "../design/ui";
 import { dateTime, som } from "../lib/cargo";
 import { emit, useRefresh } from "../lib/events";
 import { HomeHead } from "./overview/Home";
@@ -380,7 +380,18 @@ function waPhone(phone: string): string | null {
 /** «5 октября» — с какого дня товар лежит на складе (для напоминания). */
 const dayWords = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
 
-type MsgData = { name: string; address: string; count: number; kg: number; weightSom: number; debt: number; total: number; since: string | null };
+type MsgData = {
+  name: string;
+  address: string;
+  count: number;
+  kg: number;
+  weightSom: number;
+  debt: number;
+  total: number;
+  since: string | null;
+  /** Докладка: уже уведомлённые товары, которые ещё ждут на складе. */
+  prev?: { count: number; sum: number } | null;
+};
 
 /**
  * Текст для WhatsApp. Первое уведомление — «товар прибыл»: адрес, сколько товаров, вес, долг и итог.
@@ -390,7 +401,26 @@ type MsgData = { name: string; address: string; count: number; kg: number; weigh
 function buildMessage(p: MsgData & { remind: boolean }): string {
   const first = p.name.trim().split(/\s+/)[0] || p.name.trim();
   const kg = p.kg ? fmtKg(p.kg).replace(/ /g, " ") : "";
-  const lines = p.remind
+  const prevTotal = p.prev ? ceilSom(p.prev.sum) : 0;
+  const lines = p.prev
+    ? [
+        `Здравствуйте, ${first}! 👋`,
+        `Пришёл ещё товар — он уже на складе 📦`,
+        "",
+        p.address ? `📍 Адрес выдачи: ${p.address}` : null,
+        `🆕 Новых товаров: ${p.count} шт`,
+        p.kg ? `⚖️ Вес посылки: ${kg} кг` : null,
+        p.kg ? `💵 Оплата за вес: ${msgSom(p.weightSom)}` : null,
+        `🧾 Долг за товар: ${msgSom(p.debt)}`,
+        `💳 За новую посылку: ${msgSom(p.total)}`,
+        "",
+        `📦 С прошлого раза ждут ещё ${p.prev.count} ${plural(p.prev.count, "товар", "товара", "товаров")}${prevTotal > 0 ? ` — ${msgSom(prevTotal)}` : ""}`,
+        "━━━━━━━━━━━━━━",
+        `💰 Всего к оплате при получении: ${msgSom(ceilSom(p.total + prevTotal))}`,
+        "",
+        "Ждём вас! Спасибо, что выбираете нас 🙏",
+      ]
+    : p.remind
     ? [
         `Здравствуйте, ${first}! 👋`,
         `Напоминаем: ваш товар уже ждёт вас на складе 📦`,
@@ -488,20 +518,40 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
   const weightTotal = r2(prevSom + weightSom);
   const debt = row.stock_debt;
   const total = ceilSom(weightTotal + debt);
+  // Докладка: в сообщение и в отметку идут только новые товары, старые — отдельной строкой.
+  const more = row.status === "more";
+  const freshItems = more ? row.items.filter((i) => !i.notified) : row.items;
+  const oldItems = more ? row.items.filter((i) => i.notified) : [];
+  const freshDebt = r2(freshItems.reduce((s, i) => s + i.debt, 0));
+  const oldDebt = r2(oldItems.reduce((s, i) => s + i.debt, 0));
   const message = useMemo(
     () =>
-      buildMessage({
-        name: row.name,
-        address: data.pickup_address,
-        count: row.items.length,
-        kg: kgTotal,
-        weightSom: weightTotal,
-        debt,
-        total,
-        since: row.first_arrived,
-        remind: !canWeigh,
-      }),
-    [row, data.pickup_address, kgTotal, weightTotal, debt, total, canWeigh]
+      more
+        ? buildMessage({
+            name: row.name,
+            address: data.pickup_address,
+            count: freshItems.length,
+            kg: kg && !bad ? kg : 0,
+            weightSom,
+            debt: freshDebt,
+            total: ceilSom(weightSom + freshDebt),
+            since: null,
+            prev: { count: oldItems.length, sum: prevSom + oldDebt },
+            remind: false,
+          })
+        : buildMessage({
+            name: row.name,
+            address: data.pickup_address,
+            count: row.items.length,
+            kg: kgTotal,
+            weightSom: weightTotal,
+            debt,
+            total,
+            since: row.first_arrived,
+            remind: !canWeigh,
+          }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [row, data.pickup_address, kgTotal, weightTotal, debt, total, canWeigh, kg, bad, weightSom]
   );
   const phone = waPhone(row.phone);
   const lastNotice = row.notices[0];
@@ -511,7 +561,7 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
     setError("");
     setBusy(true);
     try {
-      await sendNotify({ customer_id: row.id, item_ids: row.items.map((i) => i.id), weight_kg: kg && !bad ? kg : undefined, weight_som: weightSom, message, phone: row.phone });
+      await sendNotify({ customer_id: row.id, item_ids: freshItems.map((i) => i.id), weight_kg: kg && !bad ? kg : undefined, weight_som: weightSom, message, phone: row.phone });
       toast(
         "success",
         how === "wa"
@@ -598,12 +648,19 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
           <div className="nf-sec">
             <h3>Товары на складе</h3>
             <div className="nf-items thin-scroll">
-              {row.items.map((i) => (
+              {more && (
+                <div className="nf-grp">
+                  <span className="nf-grp-dot new"><Svg paths={[["path", { d: "M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5" }]]} size={12} sw={2.4} /></span>
+                  Новые · {freshItems.length}
+                  <small>войдут в сообщение</small>
+                </div>
+              )}
+              {freshItems.map((i) => (
                 <div key={i.id} className="nf-item">
                   <span className="nf-item-n">
                     <b>
                       {i.name}
-                      {!i.notified && row.notices.length > 0 && <em>новый</em>}
+                      {more && <em>новый</em>}
                     </b>
                     <small>{i.code || "без кода"}</small>
                   </span>
@@ -614,6 +671,30 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
                   </span>
                 </div>
               ))}
+              {oldItems.length > 0 && (
+                <>
+                  <div className="nf-grp old">
+                    <span className="nf-grp-dot">
+                      <Svg paths={I_CHECK} size={11} sw={3} />
+                    </span>
+                    Уже уведомлены · {oldItems.length}
+                    {lastNotice && <small>{dateTime(lastNotice.sent_at)}</small>}
+                  </div>
+                  {oldItems.map((i) => (
+                    <div key={i.id} className="nf-item done">
+                      <span className="nf-item-n">
+                        <b>{i.name}</b>
+                        <small>{i.code || "без кода"}</small>
+                      </span>
+                      <span className="nf-item-q">{i.qty} шт</span>
+                      <span className="nf-item-s">
+                        <b>{i.sale > 0 ? som(i.sale) : "—"}</b>
+                        <small>{i.sale <= 0 ? "только вес" : i.debt > 0 ? `долг ${som(i.debt)}` : "оплачено"}</small>
+                      </span>
+                    </div>
+                  ))}
+                </>
+              )}
               <div className="nf-ghosts">
               {Array.from({ length: Math.max(0, 4 - row.items.length) }, (_, k) => (
                 <div key={"g" + k} className="nf-item ghost" aria-hidden style={{ opacity: 0.8 - k * 0.2 }}>
@@ -742,7 +823,7 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
       {noWeight && (
         <ModalShell
           title="Вес посылки не указан"
-          subtitle={`${row.name} · ${row.items.length} ${plural(row.items.length, "товар", "товара", "товаров")} на складе`}
+          subtitle={`${row.name} · ${freshItems.length} ${plural(freshItems.length, "товар", "товара", "товаров")}${more ? " новых" : " на складе"}`}
           icon={<WeightIcon />}
           tone="amber"
           width={460}
@@ -758,16 +839,23 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
             />
           }
         >
-          <div className="mf-body">
-            <div className="nf-noweight">
-              <b>За вес ничего не возьмём</b>
-              <span>
-                В сообщении будет только долг за товар{debt > 0 ? ` — ${som(debt)}` : ""}, а на «Выдаче» сумма за вес не добавится. Взвесьте посылку и введите вес, чтобы клиент сразу знал, сколько платить.
-              </span>
-            </div>
-            <div className="mf-total">
-              <span>Сейчас к оплате в сообщении</span>
-              <b style={{ fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{som(total)}</b>
+          <div className="mf-cust nf-noweight">
+            <p>
+              Без веса в сообщении будет только долг за товар, а на «Выдаче» сумма за вес не добавится. Лучше взвесить посылку — клиент сразу узнает, сколько платить.
+            </p>
+            <div className="nf-noweight-sum">
+              <div>
+                <span>{more ? "Долг за новые товары" : "Долг за товар"}</span>
+                <b>{som(more ? freshDebt : debt)}</b>
+              </div>
+              <div>
+                <span>За вес</span>
+                <b className="muted">—</b>
+              </div>
+              <div className="total">
+                <span>{more ? "Всего к оплате в сообщении" : "К оплате в сообщении"}</span>
+                <b>{som(total)}</b>
+              </div>
             </div>
           </div>
         </ModalShell>
@@ -778,9 +866,13 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
           title="Отменить уведомление?"
           text={
             <>
-              Уведомление от {dateTime(cancel.sent_at)}
-              {cancel.weight_som ? ` с весом ${fmtKg(cancel.weight_kg ?? 0)} кг на ${som(cancel.weight_som)}` : ""} будет отменено — эту сумму за вес на «Выдаче» не возьмут. Сообщение в WhatsApp
-              останется у клиента.
+              <div className="cf-card">
+                <span>
+                  <Svg paths={I_CHECK} size={16} sw={2.4} />
+                </span>
+                <b>Уведомление от {dateTime(cancel.sent_at)}</b>
+                <small>{cancel.weight_som ? `${fmtKg(cancel.weight_kg ?? 0)} кг · за вес ${som(cancel.weight_som)}` : "без веса"}</small>
+              </div>
             </>
           }
           confirmLabel="Отменить уведомление"
@@ -808,9 +900,8 @@ function NoWeightFoot({ onSkip, onWeigh }: { onSkip: () => void; onWeigh: () => 
           onSkip();
           close();
         }}
-        className="nt-skip"
-        s=""
-        hover=""
+        s={btnGhost + ";margin-right:auto"}
+        hover="background:var(--hover)"
       >
         Отправить без веса
       </HButton>

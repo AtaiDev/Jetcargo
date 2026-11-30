@@ -264,8 +264,8 @@ export function Confirm({
         </>
       }
     >
-      <div style={css("padding:18px 20px;display:flex;flex-direction:column;gap:12px;font-size:13.5px;line-height:1.6;color:var(--text-2)")}>
-        <div>{text}</div>
+      <div className={"mf-cust cf-body" + (danger ? " cf-danger" : "")}>
+        <div className="cf-text">{text}</div>
         <ModalError text={error} />
       </div>
     </ModalShell>
