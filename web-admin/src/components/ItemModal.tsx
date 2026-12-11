@@ -1051,7 +1051,7 @@ function DataForm({
   // (только поиск — ничего не меняет).
   const codeQ = useDebounced(f.code.trim(), 350);
   const [others, setOthers] = useState<Item[]>([]);
-  const [markOthers, setMarkOthers] = useState(true);
+  const markOthers = true; // у остальных клиентов с этим кодом «разделено» отмечается само
   const [recheck, setRecheck] = useState(0);
   useEffect(() => {
     if (!codeQ) {
@@ -1210,85 +1210,59 @@ function DataForm({
         {others.length > 0 && (
           <div className={"itm-dupe" + (otherClients.length ? "" : " same")}>
             <div className="itm-dupe-head">
-              <span className="itm-dupe-i">
-                {otherClients.length ? "⇄" : "!"}
+              <span className="itm-dupe-i" aria-hidden>
+                {otherClients.length ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 7h13l-3-3M20 17H7l3 3" />
+                  </svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="8" y="8" width="12" height="12" rx="2.5" />
+                    <path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" />
+                  </svg>
+                )}
               </span>
-              <span style={css("min-width:0")}>
-                <span
-                  style={css(
-                    "display:block;font-size:13.5px;font-weight:500;color:var(--text)",
-                  )}
-                >
+              <span className="itm-dupe-tx">
+                <b>
                   {otherClients.length
                     ? `Этот код уже есть у ${others.length === 1 ? "другого товара" : `${others.length} ${plural(others.length, "товара", "товаров", "товаров")}`}`
-                    : "Такой код уже есть у этого же клиента"}
-                </span>
-                <span
-                  style={css(
-                    "display:block;margin-top:2px;font-size:12.5px;line-height:1.45;color:var(--text-3)",
-                  )}
-                >
+                    : "Такой код уже есть у этого клиента"}
+                </b>
+                <small>
                   {otherClients.length
-                    ? "Одна посылка на несколько клиентов? Отметьте, с кем делите. На приёме все товары с этим кодом отметятся одним сканом."
+                    ? "Одна посылка на несколько клиентов? Отметьте, с кем делите — на приёме все товары с этим кодом отметятся одним сканом."
                     : "Проверьте, не дубль ли это — на приёме оба товара отметятся одним сканом."}
-                </span>
+                </small>
               </span>
             </div>
 
             <div className="itm-dupe-list">
               <div className="itm-dupe-row me">
-                <span style={css("min-width:0")}>
-                  <span
-                    style={css(
-                      "display:block;font-size:13px;color:var(--text)",
-                    )}
-                  >
-                    Этот товар
-                  </span>
-                  <span
-                    style={css(
-                      "display:block;font-size:12px;color:var(--text-3)",
-                    )}
-                  >
-                    {it.customer_name}
-                  </span>
+                <span className="itm-dupe-av">{(it.customer_name?.trim()[0] ?? "•").toUpperCase()}</span>
+                <span className="itm-dupe-who">
+                  <b>{it.customer_name}</b>
+                  <small>{it.customer_phone || "телефон не указан"}</small>
                 </span>
-                <span />
+                <span className="itm-dupe-what">
+                  <b>{f.name || it.name}</b>
+                  <small>заказ от {date(f.order_date || it.order_date)}</small>
+                </span>
+                <span className="itm-dupe-st"><i />{STATUS_LABEL[it.status]}</span>
                 <span className="itm-dupe-qty">{qtyNow} шт</span>
               </div>
               {others.map((o) => (
                 <div key={o.id} className="itm-dupe-row">
-                  <span style={css("min-width:0")}>
-                    <span
-                      style={css(
-                        "display:block;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",
-                      )}
-                    >
-                      {o.name}
-                    </span>
-                    <span
-                      style={css(
-                        "display:block;font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis",
-                      )}
-                    >
-                      {o.customer_name}
-                      {o.customer_id === it.customer_id
-                        ? " · этот же клиент"
-                        : ""}{" "}
-                      · заказ от {date(o.order_date)}
-                    </span>
+                  <span className="itm-dupe-av">{(o.customer_name?.trim()[0] ?? "•").toUpperCase()}</span>
+                  <span className="itm-dupe-who">
+                    <b>{o.customer_name}</b>
+                    <small>{o.customer_phone || "телефон не указан"}</small>
                   </span>
-                  <span
-                    style={mix(
-                      "display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap",
-                      { color: ST[o.status].fg },
-                    )}
-                  >
-                    <span
-                      style={mix("width:7px;height:7px;border-radius:50%", {
-                        background: ST[o.status].dot,
-                      })}
-                    />
+                  <span className="itm-dupe-what">
+                    <b>{o.name}</b>
+                    <small>заказ от {date(o.order_date)}</small>
+                  </span>
+                  <span className="itm-dupe-st">
+                    <i />
                     {STATUS_LABEL[o.status]}
                   </span>
                   <span className="itm-dupe-qty">{o.qty} шт</span>
@@ -1297,50 +1271,11 @@ function DataForm({
               <div className="itm-dupe-total">
                 <span>Всего по коду</span>
                 <b>
-                  {totalQty} шт · {clients}{" "}
-                  {plural(clients, "клиент", "клиента", "клиентов")}
+                  {totalQty} шт<i>·</i>
+                  {clients} {plural(clients, "клиент", "клиента", "клиентов")}
                 </b>
               </div>
             </div>
-
-            {otherClients.length > 0 && (
-              <div className="itm-dupe-actions">
-                {otherClients.map((name) =>
-                  hasName(f.split_with, name) ? (
-                    <span key={name} className="itm-dupe-ok">
-                      ✓ разделено с {name}
-                    </span>
-                  ) : (
-                    <HButton
-                      key={name}
-                      type="button"
-                      onClick={() =>
-                        set("split_with")(addName(f.split_with, name))
-                      }
-                      className="itm-chip itm-split"
-                      s=""
-                      hover=""
-                    >
-                      Разделить с {name}
-                    </HButton>
-                  ),
-                )}
-              </div>
-            )}
-            {toMark.length > 0 && (
-              <label className="itm-dupe-mark">
-                <input
-                  type="checkbox"
-                  checked={markOthers}
-                  onChange={(e) => setMarkOthers(e.target.checked)}
-                />
-                <span>
-                  Отметить и у{" "}
-                  {[...new Set(toMark.map((o) => o.customer_name))].join(", ")}{" "}
-                  — «Разделить с {it.customer_name}»
-                </span>
-              </label>
-            )}
           </div>
         )}
       </Section>

@@ -416,6 +416,8 @@ export interface CreditRow {
   since: string;
   last: string;
   item_ids: number[];
+  /** Товары, которые забрали в долг. */
+  lines?: { id: number; name: string; code: string; qty: number; sale: number; debt: number; issued_at: string | null }[];
 }
 export const listCredit = () => api.get<CreditRow[]>("/issues/credit").then((r) => r.data);
 export const listIssues = (params: { q?: string; since?: string; until?: string; limit?: number; offset?: number; tz?: number }) =>

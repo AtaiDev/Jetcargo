@@ -242,6 +242,51 @@ export function Loading() {
   return <div style={css("padding:22px;color:var(--text-3)")}>Загрузка…</div>;
 }
 
+/**
+ * Ошибка с анимацией: плавно раскрывается (высота, сдвиг, иконка «вздрагивает»), а когда текст
+ * пропадает — так же плавно схлопывается, а не исчезает рывком. × — закрыть вручную.
+ */
+export function FlashError({ text, onClose, className, title = "Не получилось" }: { text: string; onClose?: () => void; className?: string; title?: string }) {
+  const [shown, setShown] = useState(text);
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    if (text) {
+      setShown(text);
+      setOut(false);
+      return;
+    }
+    if (!shown) return;
+    setOut(true);
+    const t = window.setTimeout(() => {
+      setShown("");
+      setOut(false);
+    }, 520);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+  if (!shown) return null;
+  return (
+    <div className={joinClass("fx-err" + (out ? " out" : ""), className ?? "")} role="alert">
+      <div className="fx-err-in">
+        <div className="fx-err-box" key={shown}>
+          <span className="fx-err-ic">
+            <Svg paths={I_ALERT} size={18} sw={2} />
+          </span>
+          <span className="fx-err-txt">
+            <b className="fx-err-h">{title}</b>
+            <span className="fx-err-t">{shown}</span>
+          </span>
+          {onClose && (
+            <button type="button" className="fx-err-x" onClick={onClose} aria-label="Скрыть">
+              <Svg paths={I_CLOSE} size={13} sw={2.2} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ModalError({ text }: { text: string }) {
   if (!text) return null;
   return (
@@ -290,18 +335,18 @@ export const btnDanger =
 /** Всплывающее сообщение снизу по центру: плавно выезжает снизу и уезжает вниз (leaving). */
 export function Toast({ kind, text, leaving }: { kind: "success" | "error"; text: string; leaving?: boolean }) {
   const isError = kind === "error";
+  // «Главное — пояснение»: первая часть крупно, пояснение строкой ниже.
+  const cut = text.indexOf(" — ");
+  const head = cut > 0 ? text.slice(0, cut) : text;
+  const sub = cut > 0 ? text.slice(cut + 3) : "";
   return (
-    <div
-      role="status"
-      className={"toast" + (leaving ? " out" : "")}
-      style={css(
-        "position:fixed;left:50%;bottom:24px;z-index:60;display:flex;align-items:center;gap:9px;padding:11px 16px;border-radius:12px;background:var(--toast-bg);color:#fff;font-size:13px;font-weight:500;box-shadow:0 12px 32px rgba(0,0,0,.3);max-width:calc(100vw - 32px)"
-      )}
-    >
-      <span style={{ display: "flex", color: isError ? "var(--toast-danger)" : "var(--toast-ok)" }}>
-        {isError ? <Svg paths={I_ALERT} size={16} sw={2} /> : <Svg paths={I_CHECK} size={16} sw={2.4} />}
+    <div role="status" className={"toast tst" + (isError ? " err" : "") + (leaving ? " out" : "")}>
+      <span className="tst-ic">{isError ? <Svg paths={I_ALERT} size={16} sw={2.2} /> : <Svg paths={I_CHECK} size={16} sw={2.6} />}</span>
+      <span className="tst-t">
+        <b>{head}</b>
+        {sub && <small>{sub.charAt(0).toUpperCase() + sub.slice(1)}</small>}
       </span>
-      {text}
+      <i className="tst-bar" aria-hidden />
     </div>
   );
 }

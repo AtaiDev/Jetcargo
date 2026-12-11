@@ -611,7 +611,7 @@ export default function NewOrder({ isDesktop, toast }: { isDesktop: boolean; toa
                       <span className="no-qres-ic">
                         <Svg paths={[["path", { d: draftProfit < 0 ? "M7 7l10 10M17 9v8H9" : "M7 17 17 7M9 7h8v8" }]]} size={12} sw={2.6} />
                       </span>
-                      прибыль с товара
+                      прибыль<span className="no-qres-x"> с товара</span>
                       <b>
                         {draftProfit > 0 ? "+" : ""}
                         {som(draftProfit)}
@@ -989,8 +989,22 @@ function SavedBanner({ saved, onDetails, onAgain, onOpen, onClose }: { saved: Sa
   useEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [saved]);
+  // На компе плашка сама плавно уходит через 4 с (пока открыто меню или наведена мышь — ждёт).
+  const [out, setOut] = useState(false);
+  const [hold, setHold] = useState(false);
+  useEffect(() => {
+    setOut(false);
+    if (menu || hold || window.matchMedia("(max-width: 600px)").matches) return;
+    const t = setTimeout(() => setOut(true), 4000);
+    return () => clearTimeout(t);
+  }, [saved, menu, hold]);
+  useEffect(() => {
+    if (!out) return;
+    const t = setTimeout(onClose, 600);
+    return () => clearTimeout(t);
+  }, [out]);
   return (
-    <div ref={ref} role="status" className="ov-card no-saved sv4">
+    <div ref={ref} role="status" className={"ov-card no-saved sv4" + (out ? " out" : "")} onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}>
       <span className="sv4-av">
         {(saved.name || "?").trim().charAt(0).toUpperCase()}
         <span className="ok">

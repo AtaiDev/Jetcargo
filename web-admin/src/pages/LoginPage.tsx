@@ -16,6 +16,8 @@ import { useAuth } from "../auth/AuthContext";
 import { APP_NAME } from "../config";
 import { apiError, apiStatus } from "../api/client";
 import DotField from "../design/DotField";
+import SeasonFx from "../design/SeasonFx";
+import SnowDrift from "../design/SnowDrift";
 import { I_EYE, I_EYE_OFF, Svg } from "../design/icons";
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -37,6 +39,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  // номер неудачной попытки — плашка ошибки появляется заново (с анимацией) при каждой
+  const [errN, setErrN] = useState(0);
   const [busy, setBusy] = useState(false);
   const [slow, setSlow] = useState(false);
   const [done, setDone] = useState(false);
@@ -70,6 +74,7 @@ export default function LoginPage() {
 
   function fail(text: string) {
     setError(text);
+    setErrN((n) => n + 1);
     // Встряска карточки — анимацией поверх, без перерисовки: фокус и введённое остаются.
     if (!still)
       cardRef.current?.animate(
@@ -134,6 +139,9 @@ export default function LoginPage() {
     <div ref={rootRef} className="lg" data-done={done || undefined} data-still={still || undefined} onMouseMove={onMove}>
       <style>{STYLE}</style>
       <DotField className="lg-dots" />
+      {/* Сезонная анимация и зимой — сугробы на карточке входа */}
+      <SeasonFx />
+      <SnowDrift />
 
       <div className="lg-shell">
         {/* ---------- Витрина ---------- */}
@@ -258,9 +266,11 @@ export default function LoginPage() {
             )}
 
             {error && (
-              <div className="lg-err" role="alert">
-                <Line d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v5M12 16.5v.01" size={16} sw={2} />
-                {error}
+              <div key={errN} className="lg-err" role="alert">
+                <span className="lg-err-ic" aria-hidden="true">
+                  <Line d="M12 7.5v5.5M12 16.6v.01" size={16} sw={2.6} />
+                </span>
+                <span className="lg-err-tx">{error}</span>
               </div>
             )}
 
@@ -293,8 +303,13 @@ export default function LoginPage() {
             {slow && !done && <div className="lg-slow">Сервер просыпается — первый вход может занять до минуты</div>}
 
             <div className="lg-note lg-up" style={{ animationDelay: "420ms" }}>
-              <Line d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z" size={14} sw={2} />
-              Доступ только для сотрудников · соединение защищено
+              <span className="lg-note-ic">
+                <Line d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z" size={14} sw={2} />
+              </span>
+              <span className="lg-note-tx">
+                <b>Доступ только для сотрудников</b>
+                <small>соединение защищено</small>
+              </span>
             </div>
           </form>
         </main>
@@ -471,10 +486,27 @@ html.is-test .lg,html.is-test .lg-shell{min-height:calc(100vh - 26px)}
 .lg-eye:hover{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text)}
 .lg-caps{display:inline-flex;align-items:center;gap:6px;padding-left:4px;font-size:12px;font-weight:500;color:#9A6A12;animation:lgFade .2s ease}
 :root[data-theme="dark"] .lg-caps{color:#E7B65A}
-.lg-err{display:flex;align-items:flex-start;gap:9px;padding:11px 13px;border-radius:14px;font-size:13px;line-height:1.45;color:#9C3B2E;
-  background:color-mix(in srgb,#9C3B2E 7%,var(--paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,#9C3B2E 22%,transparent);animation:lgFade .2s ease}
-:root[data-theme="dark"] .lg-err{color:#F0A196}
-.lg-err svg{flex:none;margin-top:1px}
+/* ошибка входа: плашка выезжает с пружиной, «!» в красной плитке подпрыгивает и расходится кольцом, по плашке проходит блик */
+.lg-err{--er:#C2412D;position:relative;display:flex;align-items:center;gap:11px;padding:9px 14px 9px 9px;border-radius:16px;overflow:hidden;
+  font-size:13px;font-weight:500;line-height:1.4;color:#9C3B2E;
+  background:linear-gradient(100deg,color-mix(in srgb,var(--er) 11%,var(--paper)),color-mix(in srgb,var(--er) 4%,var(--paper)) 70%);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--er) 24%,transparent),0 10px 22px -16px color-mix(in srgb,var(--er) 70%,transparent);
+  transform-origin:50% 0;animation:lgErrIn .55s cubic-bezier(.2,1.35,.35,1) both}
+:root[data-theme="dark"] .lg-err{--er:#E5604B;color:#F3A496;
+  background:linear-gradient(100deg,color-mix(in srgb,var(--er) 16%,var(--paper)),color-mix(in srgb,var(--er) 6%,var(--paper)) 70%)}
+.lg-err::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:45%;pointer-events:none;
+  background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);transform:skewX(-18deg);animation:lgErrSheen 1.1s .25s ease-out both}
+:root[data-theme="dark"] .lg-err::after{background:linear-gradient(100deg,transparent,rgba(255,255,255,.09),transparent)}
+.lg-err-ic{position:relative;flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:10px;color:#fff;
+  background:linear-gradient(160deg,#E2614C,#B0321F);box-shadow:0 6px 14px -6px rgba(176,50,31,.75),inset 0 1px 0 rgba(255,255,255,.25);
+  animation:lgErrPop .6s .08s cubic-bezier(.3,1.6,.4,1) both}
+.lg-err-ic::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 0 0 color-mix(in srgb,var(--er) 55%,transparent);animation:lgErrRing 1s .3s ease-out both}
+.lg-err-ic svg{display:block}
+.lg-err-tx{min-width:0;flex:1}
+@keyframes lgErrIn{0%{opacity:0;transform:translateY(-8px) scale(.96)}60%{opacity:1}100%{opacity:1;transform:none}}
+@keyframes lgErrPop{0%{transform:scale(.3) rotate(-25deg)}55%{transform:scale(1.14) rotate(8deg)}75%{transform:scale(.96) rotate(-4deg)}100%{transform:none}}
+@keyframes lgErrRing{to{box-shadow:0 0 0 10px transparent}}
+@keyframes lgErrSheen{to{left:130%}}
 
 .lg-btn-wrap{position:relative;margin-top:8px}
 .lg-btn{position:relative;overflow:hidden;isolation:isolate;width:100%;height:54px;border:0;border-radius:16px;font:inherit;font-size:15.5px;font-weight:600;letter-spacing:-.005em;cursor:pointer;
@@ -493,6 +525,10 @@ html.is-test .lg,html.is-test .lg-shell{min-height:calc(100vh - 26px)}
 .lg-ring{position:absolute;inset:0;border-radius:16px;pointer-events:none;box-shadow:0 0 0 0 color-mix(in srgb,var(--ink) 35%,transparent);animation:lgRing .8s cubic-bezier(.2,.8,.2,1) forwards}
 .lg-slow{font-size:12.5px;line-height:1.45;color:var(--mute);text-align:center;animation:lgFade .3s ease}
 .lg-note{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:10px;padding-top:14px;border-top:1px dashed var(--line);font-size:12px;color:var(--mute)}
+.lg-note-ic{display:contents}
+.lg-note-tx b{font-weight:inherit}
+.lg-note-tx small{font-size:inherit}
+.lg-note-tx small::before{content:" · "}
 
 /* появление и уход */
 .lg-up{animation:lgUp .8s cubic-bezier(.16,1,.3,1) both}
@@ -672,7 +708,11 @@ html.is-test .lg,html.is-test .lg-shell{min-height:calc(100vh - 26px)}
   .lg-head h2{font-size:27px!important}
   .lg-tile{min-height:58px}
   .lg-btn{height:54px}
-  .lg-note{margin-top:auto!important;padding-top:16px;font-size:11.5px;text-align:center}
+  /* низ шторки: как было, по центру; щит — в строке с первой фразой, «соединение защищено» — второй строкой */
+  .lg-note{margin-top:auto!important;display:block;padding-top:16px;font-size:11.5px;line-height:1.55;text-align:center}
+  .lg-note-ic{display:inline-flex;margin-right:6px;vertical-align:-2px}
+  .lg-note-tx small{display:block}
+  .lg-note-tx small::before{content:none}
   .lg[data-done] .lg-card{animation:lgCardOut .5s .3s cubic-bezier(.4,0,.2,1) forwards!important}
 }
 @keyframes lgSheet{from{opacity:0;transform:translateY(60px)}}

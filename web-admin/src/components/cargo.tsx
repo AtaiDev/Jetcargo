@@ -108,6 +108,7 @@ export function Tabs<K extends string>({
         return (
           <button
             key={t.key}
+            aria-pressed={active}
             onClick={() => onChange(t.key)}
             style={mix(
               "height:28px;padding:0 11px;border-radius:7px;border:none;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px",

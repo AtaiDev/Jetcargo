@@ -14,7 +14,7 @@
  *    со сканами до высоты экрана, дальше прокрутка внутри таблицы.
  *  Данные с сервера — не пропадают при перезагрузке. На телефоне пульт — сверху.
  */
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { apiError } from "../api/client";
@@ -477,6 +477,12 @@ function ShipStrip({ ship, onNotify }: { ship: ReceivingShipment | null | undefi
             {!s ? "Партия …" : s.files > 1 ? `${s.files} партии вместе` : `Партия № ${s.waybill}${s.waybills > 1 ? ` +${s.waybills - 1}` : ""}`}
           </b>
           <span>{s?.files && s.files > 1 ? s.waybill_list.map((w) => "№ " + w.slice(-8)).join(" + ") : s?.shipped_at ? `отправлена ${s.shipped_at.split("-").reverse().join(".")}` : ""}</span>
+          {s && (
+            <em className={"rx-ship-st" + (pct >= 100 ? " done" : pct > 0 ? " go" : "")}>
+              <i />
+              {pct >= 100 ? "Принята" : pct > 0 ? "Принимается" : "В пути"}
+            </em>
+          )}
         </div>
         <div className="rx-ship-n">
           <b>{s ? <CountUp text={String(s.scanned)} /> : "—"}</b>
@@ -631,10 +637,28 @@ function Feed({ rows, flashId, onOpen, onAll }: { rows: ScanRow[]; flashId: numb
     { k: "repeat", label: "Повторы" },
     { k: "not_found", label: "Не найдены" },
   ];
+  // Плашка выбранной вкладки плавно переезжает (как вкладки разделов сверху).
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const box = tabsRef.current;
+    if (!box) return;
+    const place = () => {
+      const el = box.querySelector<HTMLElement>("button.on");
+      setPill(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
+      if (el && box.scrollWidth > box.clientWidth) box.scrollTo({ left: el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2, behavior: "smooth" });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(box);
+    box.querySelectorAll("button").forEach((b) => ro.observe(b));
+    return () => ro.disconnect();
+  }, [tab]);
   return (
     <section className="rx-feed">
       <div className="rx-feed-bar">
-        <div className="rx-tabs">
+        <div className="rx-tabs" ref={tabsRef}>
+          {pill && <i className="rx-tabs-pill" style={{ width: pill.w, transform: `translateX(${pill.x}px)` }} aria-hidden />}
           {tabs.map((t) => (
             <button key={t.k} type="button" className={tab === t.k ? "on" : ""} onClick={() => setTab(t.k)}>
               {t.label}

@@ -16,6 +16,8 @@ import { useAuth } from "./auth/AuthContext";
 import { APP_NAME } from "./config";
 import { Dock, Finder, TopBar, type ChromeTab, type DockItem } from "./design/Chrome";
 import FloatingBg from "./design/FloatingBg";
+import SeasonFx from "./design/SeasonFx";
+import SnowDrift from "./design/SnowDrift";
 import { PrefsProvider } from "./design/prefs";
 import { Toast } from "./design/ui";
 import ItemModal from "./components/ItemModal";
@@ -205,6 +207,10 @@ function Shell() {
     <div className={"ch" + (isDesktop ? " desk" : " mob")}>
       {/* Фон за всеми блоками: свечение и печать Jetcargo случайно плавают по всей области, на месте при прокрутке */}
       <FloatingBg />
+      {/* Сезонная анимация: снег, лепестки, искры, листья — за блоками */}
+      <SeasonFx />
+      {/* Зимой — сугробы на гранях блоков и кнопок, хлопья перед интерфейсом */}
+      <SnowDrift />
       <TopBar
         tabs={tabs}
         active={key}
@@ -215,7 +221,7 @@ function Shell() {
         onSearch={() => setFinder(true)}
         onLogout={logout}
       />
-      <Dock items={dock} active={key} onSearch={() => setFinder(true)} />
+      <Dock items={dock} active={key} onSearch={() => setFinder(true)} mobile={!isDesktop} />
 
       {/* scrollbar-gutter: место под полосу прокрутки занято заранее — при подгрузке данных страница не сдвигается вбок. */}
       <main ref={mainRef} className="ch-main">

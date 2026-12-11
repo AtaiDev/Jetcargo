@@ -9,7 +9,7 @@
  *  - ниже — «Забрали в долг» (принять оплату) и история выдач на высоту экрана.
  * Выдача в долг сохраняет долг: он виден здесь, в карточке клиента и в финансах, пока клиент не оплатит.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { apiError } from "../api/client";
@@ -64,6 +64,9 @@ const I = {
   clock: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2"],
   arrow: ["M5 12h14", "m13 6 6 6-6 6"],
   box: ["M21 8 12 3 3 8v8l9 5 9-5V8Z", "m3 8 9 5 9-5", "M12 13v8"],
+  chevron: ["m6 9 6 6 6-6"],
+  bill: ["M3 7.5A1.5 1.5 0 0 1 4.5 6h15A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5Z", "M12 14.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z", "M6.5 12h.01", "M17.5 12h.01"],
+  scale: ["M6.5 8h11l2.5 12h-16z", "M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"],
 };
 function Ico({ d, size = 16, sw = 1.8 }: { d: string[]; size?: number; sw?: number }) {
   return (
@@ -353,9 +356,13 @@ function QRow({ r, n, active, onClick, onHover }: { r: NotifyRow; n: number; act
           {days > 0 && <em>ждёт {days} {plural(days, "день", "дня", "дней")}</em>}
         </span>
         <span className="is-qr-chips">
-          <i>
-            {d.count} {plural(d.count, "товар", "товара", "товаров")}
-            {d.kg > 0 ? ` · ${fmtKg(d.kg)} кг` : ""}
+          <i className="is-qr-cnt">
+            {d.count}
+            <span>
+              {" "}
+              {plural(d.count, "товар", "товара", "товаров")}
+              {d.kg > 0 ? ` · ${fmtKg(d.kg)} кг` : ""}
+            </span>
           </i>
           {d.debt > 0 && <i className="debt">долг {som(d.debt)}</i>}
           {r.status === "more" && <i title="Пришли после уведомления — их сначала уведомят">+{r.fresh}</i>}
@@ -642,12 +649,17 @@ function Kassa({ customerId, row, loading, toast, onClose, onNext }: { customerI
                 ]}
               />
             )}
-            {debt > 0 && payMode === "part" && (
-              <label className={"is-part" + (badPay ? " bad" : "")}>
-                <span>Принимаем за товар</span>
-                <input ref={partRef} value={partial} onChange={(e) => setPartial(e.target.value)} onKeyDown={(e) => e.key === "Enter" && issue()} inputMode="decimal" placeholder={`до ${som(debt)}`} aria-label="Сколько принимаем" />
-                <small>с</small>
-              </label>
+            {debt > 0 && (
+              // Поле «часть» всегда в разметке — плавно раскрывается и сворачивается.
+              <div className={"is-part-wrap" + (payMode === "part" ? " open" : "")} aria-hidden={payMode !== "part"}>
+                <div className="is-part-in">
+                  <label className={"is-part" + (badPay && payMode === "part" ? " bad" : "")}>
+                    <span>Принимаем за товар</span>
+                    <input ref={partRef} value={partial} tabIndex={payMode === "part" ? 0 : -1} onChange={(e) => setPartial(e.target.value)} onKeyDown={(e) => e.key === "Enter" && issue()} inputMode="decimal" placeholder={`до ${som(debt)}`} aria-label="Сколько принимаем" />
+                    <small>с</small>
+                  </label>
+                </div>
+              </div>
             )}
             {error && <ModalError text={error} />}
             <button type="button" className={"is-go" + (remaining > 0 ? " credit" : "")} disabled={!chosen.length || busy || badPay} onClick={issue}>
@@ -775,7 +787,223 @@ function CreditList({ rows, toast, onPaid }: { rows: CreditRow[] | null; toast: 
         {/* Пустые места ряда — бледными карточками */}
         {rows && Array.from({ length: (4 - (rows.length % 4)) % 4 }, (_, i) => <DebtGhost key={"g" + i} i={i} faded />)}
       </div>
+      {rows && rows.length > 0 && <CreditDesk rows={rows} toast={toast} onPaid={onPaid} />}
     </section>
+  );
+}
+
+/** Компьютер: должники сеткой слева, выбранный клиент — закреплённой панелью справа (товары и оплата). */
+function CreditDesk({ rows, toast, onPaid }: { rows: CreditRow[]; toast: Toast; onPaid: () => void }) {
+  const [sel, setSel] = useState<number>(rows[0].id);
+  const r = rows.find((x) => x.id === sel) ?? rows[0];
+  const [method, setMethod] = useState<Method>("cash");
+  const [mode, setMode] = useState<"full" | "part">("full");
+  const [part, setPart] = useState("");
+  const partRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Колонки сетки — чтобы добить три ряда бледными заглушками.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(4);
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const upd = () => setCols(Math.max(1, getComputedStyle(el).gridTemplateColumns.split(" ").filter(Boolean).length));
+    upd();
+    const ro = new ResizeObserver(upd);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const realRows = Math.ceil(rows.length / cols);
+  const fill = Math.max(3, realRows) * cols - rows.length;
+  useEffect(() => {
+    setMode("full");
+    setPart("");
+    setError("");
+  }, [r.id, r.debt]);
+  const daysOf = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
+  const since = new Date(r.since);
+  const parsed = mode === "full" ? r.debt : parseMoney(part);
+  const bad = parsed === null || Number.isNaN(parsed) || parsed <= 0 || parsed > r.debt + 0.001;
+  const take = bad || parsed === null ? 0 : parsed;
+  const left = Math.max(0, Math.round((r.debt - take) * 100) / 100);
+
+  async function pay() {
+    if (bad || busy || parsed === null) return;
+    setBusy(true);
+    setError("");
+    try {
+      await payCustomer(r.id, { amount: parsed, item_ids: r.item_ids, method, comment: "долг после выдачи" });
+      toast("success", `${r.name.split(/\s+/)[0]} — принято ${som(parsed)}${method === "transfer" ? " переводом" : " наличными"}`);
+      emit("cargo:changed");
+      onPaid();
+    } catch (e) {
+      setError(apiError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const lines = r.lines ?? [];
+  const total = lines.reduce((a, l) => a + l.sale, 0);
+  const paid = Math.max(0, total - r.debt);
+
+  return (
+    <div className="dk">
+      <div className="dk-grid" ref={gridRef}>
+        {rows.map((x, i) => {
+          const dd = daysOf(x.since);
+          const d = new Date(x.since);
+          return (
+            <button
+              key={x.id}
+              type="button"
+              className={"dk-card" + (x.id === r.id ? " on" : "") + (dd > 30 ? " late" : "")}
+              onClick={() => setSel(x.id)}
+              style={{ animationDelay: `${Math.min(i, 12) * 25}ms`, "--p": Math.min(dd, 60) / 60 } as CSSProperties}
+            >
+              <span className="dk-card-top">
+                <span className="rx-av">{letters(x.name)}</span>
+                <span className="dk-card-who">
+                  <b>{x.name}</b>
+                  <small>{x.phone}</small>
+                </span>
+              </span>
+              <span className="dk-card-mid">
+                <span className="dk-card-sum">
+                  <small>
+                    Долг · {x.items} {plural(x.items, "товар", "товара", "товаров")}
+                  </small>
+                  <b>{som(x.debt)}</b>
+                </span>
+                <span className="dk-card-age">
+                  <b>{dd === 0 ? "сегодня" : `${dd} ${plural(dd, "день", "дня", "дней")}`}</b>
+                  <small>
+                    с {d.getDate()} {MON[d.getMonth()]}
+                  </small>
+                </span>
+              </span>
+              <span className="dk-ticks" />
+            </button>
+          );
+        })}
+        {Array.from({ length: fill }, (_, k) => (
+          <div
+            key={"g" + k}
+            className="dk-card ghost"
+            aria-hidden
+            style={{ opacity: Math.max(0.18, 0.85 - (Math.floor((rows.length + k) / cols) - Math.floor(rows.length / cols)) * 0.22 - ((rows.length + k) % cols) * 0.04), animationDelay: `${Math.min(rows.length + k, 14) * 25}ms` }}
+          >
+            <span className="dk-card-top">
+              <span className="sk dk-sk-av" />
+              <span className="dk-card-who">
+                <span className="sk" style={{ width: `${[64, 48, 56][k % 3]}%`, height: 10 }} />
+                <span className="sk" style={{ width: "44%", height: 8, marginTop: 6 }} />
+              </span>
+            </span>
+            <span className="dk-card-mid">
+              <span className="dk-card-sum">
+                <span className="sk" style={{ width: 64, height: 7 }} />
+                <span className="sk" style={{ width: 76, height: 14, marginTop: 6 }} />
+              </span>
+              <span className="dk-card-age">
+                <span className="sk" style={{ width: 46, height: 9 }} />
+                <span className="sk" style={{ width: 34, height: 7, marginTop: 6 }} />
+              </span>
+            </span>
+            <span className="sk" style={{ width: "100%", height: 12 }} />
+          </div>
+        ))}
+      </div>
+
+      <aside className="is-bill dk-bill">
+        <div className="is-bill-paper" key={r.id}>
+          <div className="is-bill-h">
+            <b>Долговой чек</b>
+            <small>
+              с {since.getDate()} {MON[since.getMonth()]} · {lines.length} {plural(lines.length, "товар", "товара", "товаров")}
+            </small>
+          </div>
+          <div className="dk-lines thin-scroll">
+            {lines.map((l) => (
+              <div key={l.id} className="nf-pay-r dk-ln" title={l.code || undefined}>
+                <span>
+                  {l.name}
+                  {l.qty > 1 ? <em> ×{l.qty}</em> : null}
+                </span>
+                <i />
+                <b>
+                  {l.debt < l.sale ? <s>{som(l.sale)}</s> : null}
+                  {som(l.debt)}
+                </b>
+              </div>
+            ))}
+          </div>
+          {paid > 0 && (
+            <div className="is-bill-rows dk-sub">
+              <div className="nf-pay-r">
+                <span>Сумма товаров</span>
+                <i />
+                <b>{som(total)}</b>
+              </div>
+              <div className="nf-pay-r">
+                <span>Уже оплачено</span>
+                <i />
+                <b>− {som(paid)}</b>
+              </div>
+            </div>
+          )}
+          <div className="is-bill-total">
+            <span>
+              <small>Взять сейчас</small>
+              <em>
+                {method === "transfer" ? "переводом" : "наличными"} · {left > 0 ? `останется ${som(left)}` : "долг закрыт"}
+              </em>
+            </span>
+            <b key={take}>{som(take)}</b>
+          </div>
+        </div>
+
+        <div className="is-method" role="radiogroup" aria-label="Как платит">
+          {(
+            [
+              ["cash", "Наличные", I.cash],
+              ["transfer", "Перевод", I.card],
+            ] as [Method, string, string[]][]
+          ).map(([k, label, icon]) => (
+            <button key={k} type="button" role="radio" aria-checked={method === k} className={method === k ? "on" : ""} onClick={() => setMethod(k)}>
+              <Ico d={icon} size={17} />
+              {label}
+            </button>
+          ))}
+        </div>
+        <Seg
+          value={mode}
+          onChange={(m) => {
+            setMode(m as "full" | "part");
+            if (m === "part") setTimeout(() => partRef.current?.focus(), 250);
+          }}
+          options={[
+            ["full", "Весь долг"],
+            ["part", "Часть"],
+          ]}
+        />
+        <div className={"is-part-wrap" + (mode === "part" ? " open" : "")} aria-hidden={mode !== "part"}>
+          <div className="is-part-in">
+            <label className={"is-part" + (bad && part ? " bad" : "")}>
+              <span>Принимаем</span>
+              <input ref={partRef} value={part} tabIndex={mode === "part" ? 0 : -1} onChange={(e) => setPart(e.target.value)} onKeyDown={(e) => e.key === "Enter" && pay()} inputMode="decimal" placeholder={`до ${som(r.debt)}`} aria-label="Сколько принимаем" />
+              <small>с</small>
+            </label>
+          </div>
+        </div>
+        {error && <ModalError text={error} />}
+        <button type="button" className="is-go" disabled={bad || busy} onClick={pay}>
+          {busy ? "Сохраняю…" : bad ? "Введите сумму" : `Принять ${som(take)}`}
+          <Ico d={I.arrow} size={15} sw={2.2} />
+        </button>
+      </aside>
+    </div>
   );
 }
 
@@ -803,6 +1031,8 @@ function DebtGhost({ i, faded }: { i: number; faded?: boolean }) {
 function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toast; onPaid: () => void }) {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
+  // Компьютер: товары клиента раскрываются списком.
+  const [more, setMore] = useState(false);
   const [amount, setAmount] = useState(String(r.debt));
   const [method, setMethod] = useState<Method>("cash");
   const [busy, setBusy] = useState(false);
@@ -840,6 +1070,11 @@ function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toa
         <span className="is-dc-age" title={`Забрал ${d.toLocaleDateString("ru-RU")}`}>
           {days === 0 ? "сегодня" : `${days} ${plural(days, "день", "дня", "дней")}`}
         </span>
+        <span className="is-dc-ring" style={{ "--p": Math.min(1, days / 60) } as CSSProperties} title={`Забрал ${d.toLocaleDateString("ru-RU")}`} aria-hidden>
+          <i>{MON[d.getMonth()]}</i>
+          <b>{d.getDate()}</b>
+          <small>{days === 0 ? "сегодня" : `${days} дн`}</small>
+        </span>
       </div>
 
       <div className="is-dc-mid">
@@ -848,8 +1083,61 @@ function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toa
           <b>{som(r.debt)}</b>
         </span>
         <em>
-          {r.items} {plural(r.items, "товар", "товара", "товаров")} · забрал {d.getDate()} {MON[d.getMonth()]}
+          <span className="dc-n">
+            {r.items} {plural(r.items, "товар", "товара", "товаров")}
+          </span>
+          <span className="dc-sep"> · </span>
+          <span className="dc-d">
+            <span className="dc-w">забрал </span>
+            {d.getDate()} {MON[d.getMonth()]}
+          </span>
         </em>
+      </div>
+
+      {/* Компьютер: какие товары забрали (раскрывается) и сколько дней прошло */}
+      <button type="button" className="is-dc-goods" onClick={() => {
+          const n = !more;
+          setMore(n);
+          setOpen(n);
+          if (n) setAmount(String(r.debt));
+        }} aria-expanded={more} title={more ? "Скрыть товары" : "Показать товары"}>
+        <span className="is-dc-goods-t">
+          <b>{(r.lines ?? []).slice(0, 2).map((l) => l.name).join(", ") || `${r.items} ${plural(r.items, "товар", "товара", "товаров")}`}</b>
+          <small>
+            {r.items} {plural(r.items, "товар", "товара", "товаров")}
+            {(r.lines?.length ?? 0) > 2 ? ` · ещё ${(r.lines?.length ?? 0) - 2}` : ""}
+          </small>
+        </span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <span className="is-dc-when">
+        <b>{days === 0 ? "сегодня" : `${days} ${plural(days, "день", "дня", "дней")}`}</b>
+        <small>
+          с {d.getDate()} {MON[d.getMonth()]}
+        </small>
+      </span>
+      <div className={"is-dc-items" + (more ? " open" : "")}>
+        <div className="is-dc-items-in">
+          {(r.lines ?? []).map((l) => {
+            const at = l.issued_at ? new Date(l.issued_at) : null;
+            return (
+              <div key={l.id} className="is-dc-line">
+                <span className="is-dc-line-n">
+                  <b>
+                    {l.name}
+                    {l.qty > 1 ? <em> × {l.qty}</em> : null}
+                  </b>
+                  <small>{l.code || "без кода"}</small>
+                </span>
+                <span className="is-dc-line-d">{at ? `выдан ${at.getDate()} ${MON[at.getMonth()]}` : ""}</span>
+                <span className="is-dc-line-s">{som(l.sale)}</span>
+                <span className="is-dc-line-debt">{l.debt >= l.sale ? "не оплачен" : `долг ${som(l.debt)}`}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {!open ? (
@@ -858,13 +1146,21 @@ function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toa
           className="is-dc-go"
           onClick={() => {
             setOpen(true);
+            setMore(true);
             setAmount(String(r.debt));
           }}
         >
-          Принять оплату
+          Принять<span className="is-dc-go-w"> оплату</span>
           <Ico d={I.arrow} size={14} sw={2.2} />
         </button>
       ) : (
+        <>
+        <button type="button" className="is-dc-x" onClick={() => {
+            setOpen(false);
+            setMore(false);
+          }} aria-label="Свернуть оплату" title="Свернуть">
+          <Svg paths={[["path", { d: "M18 6 6 18M6 6l12 12" }]]} size={13} sw={2.4} />
+        </button>
         <div className="is-dc-pay">
           <div className="is-method">
             {(
@@ -896,7 +1192,10 @@ function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toa
           </div>
           {error && <ModalError text={error} />}
           <div className="is-dc-actions">
-            <button type="button" className="is-dc-cancel" onClick={() => setOpen(false)}>
+            <button type="button" className="is-dc-cancel" onClick={() => {
+                setOpen(false);
+                setMore(false);
+              }}>
               Отмена
             </button>
             <button type="button" className="is-go" disabled={bad || busy} onClick={pay}>
@@ -904,6 +1203,7 @@ function DebtCard({ r, i, toast, onPaid }: { r: CreditRow; i: number; toast: Toa
             </button>
           </div>
         </div>
+        </>
       )}
     </div>
   );
@@ -997,13 +1297,7 @@ function IssueHistory({ toast }: { toast: Toast }) {
           <h2 className="ov-card-title">История выдач</h2>
           <small>{periodText(period.date_from, period.date_to)}</small>
         </span>
-        <div className="ih-periods">
-          {PERIODS.map(([k, label]) => (
-            <button key={k} type="button" className={period.key === k ? "on" : ""} onClick={() => setPeriod(periodOf(k))}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <PeriodTabs value={period.key} onPick={(k) => setPeriod(periodOf(k))} />
         <label className="rx-as-in hx-search">
           <Svg paths={I_SEARCH} size={15} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Клиент или телефон" aria-label="Поиск по истории" />
@@ -1013,32 +1307,42 @@ function IssueHistory({ toast }: { toast: Toast }) {
       {/* Итоги периода и выдачи по дням */}
       <div className="hx-kpis">
         <div className="hx-k main">
+          <span className="hx-k-i"><Ico d={I.box} size={15} sw={1.9} /></span>
           <small>Выдано на сумму</small>
           <b>{s ? <CountUp text={som(s.sale)} /> : "—"}</b>
           <em>{data ? `${total} ${plural(total, "выдача", "выдачи", "выдач")} · ${s?.customers ?? 0} ${plural(s?.customers ?? 0, "клиент", "клиента", "клиентов")} · ${s?.items ?? 0} ${plural(s?.items ?? 0, "товар", "товара", "товаров")}` : "загружаю…"}</em>
         </div>
         <div className="hx-k">
+          <span className="hx-k-i"><Ico d={I.bill} size={15} sw={1.9} /></span>
           <small>Принято при выдаче</small>
           <b>{som(taken)}</b>
           <span className="hx-split" title="наличные / перевод">
             <i style={{ flexGrow: s?.cash || (s?.transfer ? 0 : 1) }} />
             <i className="t" style={{ flexGrow: s?.transfer ?? 0 }} />
           </span>
-          <em>
-            нал {som(s?.cash ?? 0)} · пер {som(s?.transfer ?? 0)}
+          <em className="hx-leg">
+            <i />
+            нал {som(s?.cash ?? 0)}
+            <span className="hx-sep"> · </span>
+            <i className="t" />
+            пер {som(s?.transfer ?? 0)}
           </em>
         </div>
-        <div className="hx-k">
+        <div className="hx-k pre">
+          <span className="hx-k-i"><Ico d={I.check} size={15} sw={2.1} /></span>
           <small>Оплачено заранее</small>
           <b>{som(before)}</b>
+          <span className="hx-meter"><i style={{ width: `${s && s.sale ? Math.min(100, Math.round((before / s.sale) * 100)) : 0}%` }} /></span>
           <em>{s && s.sale ? `${Math.round((before / s.sale) * 100)}% от выданного` : "—"}</em>
         </div>
         <div className="hx-k">
+          <span className="hx-k-i"><Ico d={I.scale} size={15} sw={1.9} /></span>
           <small>За вес</small>
           <b>{som(s?.weight_som ?? 0)}</b>
           <em>{s?.weight_kg ? `${fmtKg(s.weight_kg)} кг` : "без веса"}</em>
         </div>
         <div className={"hx-k" + (credit > 0 ? " credit" : "")}>
+          <span className="hx-k-i"><Ico d={I.clock} size={15} sw={1.9} /></span>
           <small>Отдали в долг</small>
           <b>{som(credit)}</b>
           <em>{credit > 0 ? "ждём оплату" : "долгов нет"}</em>
@@ -1100,6 +1404,9 @@ function IssueHistory({ toast }: { toast: Toast }) {
           )}
         </div>
       </div>
+
+      {/* Компьютер: лента выдач по дням с подробным чеком */}
+      <HyList rows={rows} loading={!data} onClient={(id) => nav(`/customers/${id}`)} onItem={setOpen} />
 
       <footer className="hx-foot">
         <small>{total ? `${page * fit + 1}–${Math.min(total, (page + 1) * fit)} из ${total}` : "нет выдач"}</small>
@@ -1186,6 +1493,288 @@ function HxGhost({ i, faded }: { i: number; faded?: boolean }) {
       <span className="sk" style={{ width: 50, height: 10, marginLeft: "auto" }} />
       <span className="sk" style={{ width: 60, height: 10, marginLeft: "auto" }} />
       <span className="sk" style={{ width: 90, height: 10 }} />
+    </div>
+  );
+}
+
+// --- История выдач на компьютере: лента по дням, каждая выдача раскрывается в подробный чек ---------
+
+const WD_FULL = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+
+function dayTitle(iso: string): string {
+  const day = localDay(new Date(iso));
+  const d = new Date(iso);
+  const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  if (day === todayIso()) return `Сегодня, ${base}`;
+  if (day === todayIso(-1)) return `Вчера, ${base}`;
+  return `${WD_FULL[d.getDay()][0].toUpperCase()}${WD_FULL[d.getDay()].slice(1)}, ${base}`;
+}
+
+function HyList({ rows, loading, onClient, onItem }: { rows: IssueRow[]; loading: boolean; onClient: (id: number) => void; onItem: (id: number) => void }) {
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const ids = rows.map((r) => r.id).join(",");
+  // Новая страница или период — раскрыта первая выдача, остальные свёрнуты.
+  useEffect(() => setOpen(new Set(rows[0] ? [rows[0].id] : [])), [ids]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (id: number) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const days: { key: string; title: string; rows: IssueRow[] }[] = [];
+  for (const r of rows) {
+    const key = localDay(new Date(r.issued_at));
+    let g = days[days.length - 1];
+    if (!g || g.key !== key) {
+      g = { key, title: dayTitle(r.issued_at), rows: [] };
+      days.push(g);
+    }
+    g.rows.push(r);
+  }
+
+  if (loading)
+    return (
+      <div className="hy">
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="hy-row ghost" style={{ opacity: Math.max(0.25, 0.9 - i * 0.15) }}>
+            <span className="sk" style={{ width: 40, height: 10 }} />
+            <i className="hy-dot" />
+            <div className="hy-card">
+              <div className="hy-top">
+                <span className="sk rx-sk-av" />
+                <span className="sk" style={{ width: `${[30, 22, 26, 34, 24][i]}%`, height: 10 }} />
+                <span className="sk" style={{ width: 90, height: 10, marginLeft: "auto" }} />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+
+  return (
+    <div className="hy">
+      {days.map((g) => {
+        const sum = r2(g.rows.reduce((a, r) => a + r.items.reduce((b, x) => b + x.sale, 0) + (r.weight_som ?? 0), 0));
+        return (
+          <div key={g.key} className="hy-day">
+            <div className="hy-day-h">
+              <b>{g.title}</b>
+              <i />
+              <span>
+                {g.rows.length} {plural(g.rows.length, "выдача", "выдачи", "выдач")} · {som(sum)}
+              </span>
+            </div>
+            {g.rows.map((r, i) => (
+              <HyRow key={r.id} r={r} i={i} open={open.has(r.id)} onToggle={() => toggle(r.id)} onClient={() => onClient(r.customer_id)} onItem={onItem} />
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function HyRow({ r, i, open, onToggle, onClient, onItem }: { r: IssueRow; i: number; open: boolean; onToggle: () => void; onClient: () => void; onItem: (id: number) => void }) {
+  const sale = r2(r.items.reduce((a, x) => a + x.sale, 0));
+  const qty = r.items.reduce((a, x) => a + x.qty, 0);
+  const paid = r2(r.paid_now ?? 0);
+  const weight = r2(r.weight_som ?? 0);
+  const credit = r2(r.items.reduce((a, x) => a + ((x as Item & { issue_credit?: number | null }).issue_credit ? x.debt : 0), 0));
+  const before = Math.max(0, r2(sale + weight - paid - credit));
+  const st = credit > 0 ? "bad" : paid > 0 ? "ok" : "info";
+  return (
+    <div className={"hy-row" + (open ? " open" : "") + (credit > 0 ? " credit" : "")} style={{ animationDelay: `${Math.min(i, 10) * 30}ms` }}>
+      <span className="hy-time">
+        <b>{hhmm(r.issued_at)}</b>
+        {r.user_login && <small>{r.user_login}</small>}
+      </span>
+      <i className={"hy-dot " + st} />
+      <div className="hy-card">
+        <div className="hy-top" role="button" tabIndex={0} onClick={onToggle} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onToggle())} aria-expanded={open}>
+          <button
+            type="button"
+            className="hy-who"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClient();
+            }}
+            title="Открыть клиента"
+          >
+            <span className="rx-av">{letters(r.customer_name)}</span>
+            <span>
+              <b>{r.customer_name}</b>
+              <small>{r.customer_phone}</small>
+            </span>
+          </button>
+          <span className="hy-chips">
+            {r.items.slice(0, 3).map((x) => (
+              <em key={x.id}>
+                {x.name}
+                {x.qty > 1 ? ` ×${x.qty}` : ""}
+              </em>
+            ))}
+            {r.items.length > 3 && <em className="more">+{r.items.length - 3}</em>}
+          </span>
+          <span className="hy-amt">
+            <b>{som(r2(sale + weight))}</b>
+            <small>
+              {r.items.length} {plural(r.items.length, "товар", "товара", "товаров")}
+              {r.weight_kg ? ` · ${fmtKg(r.weight_kg)} кг` : ""}
+            </small>
+          </span>
+          <span className={"hy-st " + st}>
+            <i>
+              <Ico d={credit > 0 ? I.clock : paid > 0 ? I.bill : I.check} size={15} sw={1.9} />
+            </i>
+            <span>
+              <small>{credit > 0 ? "В долг" : paid > 0 ? "Принято" : "Оплачено"}</small>
+              <b>{credit > 0 ? som(credit) : paid > 0 ? som(paid) : "заранее"}</b>
+            </span>
+          </span>
+          <span className="hy-chev" aria-hidden>
+            <Ico d={I.chevron} size={15} sw={2.2} />
+          </span>
+          {/* Телефон: сумма и из чего она сложилась — полоса заранее / при выдаче / в долг */}
+          <span className="hy-foot">
+            <span className="hy-foot-top">
+              <b>{som(r2(sale + weight))}</b>
+              <small>
+                {r.items.length} {plural(r.items.length, "товар", "товара", "товаров")}
+                {r.weight_kg ? ` · ${fmtKg(r.weight_kg)} кг` : ""}
+              </small>
+            </span>
+            <span className="hy-pbar">
+              {before > 0 && <i className="pre" style={{ flexGrow: before }} />}
+              {paid > 0 && <i className="now" style={{ flexGrow: paid }} />}
+              {credit > 0 && <i className="owe" style={{ flexGrow: credit }} />}
+            </span>
+            <span className="hy-pleg">
+              {before > 0 && (
+                <em className="pre">
+                  заранее <b>{som(before)}</b>
+                </em>
+              )}
+              {paid > 0 && (
+                <em className="now">
+                  на кассе <b>{som(paid)}</b>
+                </em>
+              )}
+              {credit > 0 && (
+                <em className="owe">
+                  в долг <b>{som(credit)}</b>
+                </em>
+              )}
+            </span>
+          </span>
+        </div>
+
+        <div className="hy-acc" aria-hidden={!open}>
+          <div className="hy-acc-in">
+            <div className="hy-items">
+              <div className="hy-it hy-it-h">
+                <span>#</span>
+                <span>Товар</span>
+                <span>Код</span>
+                <span className="r">Кол-во</span>
+                <span className="r">Сумма</span>
+                <span className="r">Оплата</span>
+              </div>
+              {r.items.map((x, k) => (
+                <div
+                  key={x.id}
+                  className="hy-it hy-it-go"
+                  role="button"
+                  tabIndex={open ? 0 : -1}
+                  onClick={() => onItem(x.id)}
+                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onItem(x.id))}
+                  title="Открыть товар"
+                >
+                  <span className="hy-n">{k + 1}</span>
+                  <span className="hy-name">
+                    <b>{x.name}</b>
+                    {x.arrived_at && <small>пришёл {dayShort(x.arrived_at)}</small>}
+                  </span>
+                  <code>{x.code || "—"}</code>
+                  <span className="r">{x.qty} шт</span>
+                  <b className="r">{x.sale > 0 ? som(x.sale) : "—"}</b>
+                  <span className={"r hy-pay" + (x.debt > 0 ? " owe" : "")}>{x.sale <= 0 ? "только вес" : x.debt > 0 ? (x.debt >= x.sale ? "не оплачен" : `долг ${som(x.debt)}`) : "оплачен"}</span>
+                </div>
+              ))}
+            </div>
+            <div className="hy-tot">
+              <span>
+                <small>Товары</small>
+                <b>
+                  {qty} шт · {som(sale)}
+                </b>
+              </span>
+              <span>
+                <small>Вес</small>
+                <b>{r.weight_kg ? `${fmtKg(r.weight_kg)} кг · ${som(weight)}` : "—"}</b>
+              </span>
+              <span>
+                <small>Оплачено заранее</small>
+                <b>{before > 0 ? som(before) : "—"}</b>
+              </span>
+              <span>
+                <small>
+                  <span className="hy-l-full">Принято при выдаче</span>
+                  <span className="hy-l-short">На кассе</span>
+                </small>
+                <b>{paid > 0 ? som(paid) : "—"}</b>
+              </span>
+              <span className={credit > 0 ? "owe" : ""}>
+                <small>В долг</small>
+                <b>{credit > 0 ? som(credit) : "нет"}</b>
+              </span>
+            </div>
+            {r.comment && <p className="hy-note">{r.comment}</p>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Периоды истории. На телефоне — как вкладки в шапке: ровно 3 на экран, плашка переезжает, выбранный по центру. */
+function PeriodTabs({ value, onPick }: { value: PeriodKey; onPick: (k: PeriodKey) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = box.current?.querySelector<HTMLElement>(`[data-k="${value}"]`);
+      setPill(el ? { x: el.offsetLeft, w: el.offsetWidth } : null);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (box.current) ro.observe(box.current);
+    return () => ro.disconnect();
+  }, [value]);
+
+  useEffect(() => {
+    if (pill && !ready) requestAnimationFrame(() => setReady(true));
+  }, [pill, ready]);
+
+  // Выбранный период всегда в поле зрения: на узком экране прокручиваем, чтобы он встал по центру.
+  useEffect(() => {
+    const b = box.current;
+    const el = b?.querySelector<HTMLElement>(`[data-k="${value}"]`);
+    if (!b || !el || b.scrollWidth <= b.clientWidth) return;
+    b.scrollTo({ left: el.offsetLeft - (b.clientWidth - el.offsetWidth) / 2, behavior: ready ? "smooth" : "auto" });
+  }, [value, ready]);
+
+  return (
+    <div className="ih-periods" ref={box}>
+      {pill && <span className={"ih-pill" + (ready ? " ready" : "")} style={{ width: pill.w, transform: `translateX(${pill.x}px)` }} aria-hidden />}
+      {PERIODS.map(([k, label]) => (
+        <button key={k} type="button" data-k={k} className={value === k ? "on" : ""} onClick={() => onPick(k)}>
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

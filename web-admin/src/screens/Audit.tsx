@@ -277,7 +277,7 @@ export default function Audit(_: { isDesktop?: boolean }) {
                     text={rows.length < total ? "Нажмите «Показать ещё»" : "Другие — в другом периоде или разделе"}
                     icon={<Icon name="audit" size={16} />}
                   />
-                  <div className="au-more">
+                  <div className="au-more" style={{ ["--p" as string]: total ? Math.min(1, rows.length / total) : 1 }}>
                     <span style={css(NUM)}>
                       Показано {rows.length} из {total}
                     </span>
@@ -603,7 +603,7 @@ function GhostFill({ rowH, row, title, text, icon, min }: { rowH: number; row: (
       </div>
       {title && h >= 150 && (
         <div className="ghost-msg">
-          {icon && <span style={css("width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--accent-tint);color:var(--accent-strong)")}>{icon}</span>}
+          {icon && <span style={css("width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--ov-stone);color:var(--ov-text)")}>{icon}</span>}
           <span style={css("min-width:0")}>
             <span style={css("display:block;font-size:13px;font-weight:500;color:var(--text)")}>{title}</span>
             {text && <span style={css("display:block;margin-top:2px;font-size:12px;line-height:1.4;color:var(--text-3)")}>{text}</span>}
@@ -880,7 +880,7 @@ function Avatar({ name, size }: { name: string; size: number }) {
 function Obj({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
   if (!onClick) return <b style={css("color:var(--text);font-weight:500")}>{children}</b>;
   return (
-    <HButton onClick={onClick} s="border:none;background:transparent;padding:0;font:inherit;font-weight:500;color:var(--text);cursor:pointer;text-align:left;transition:color .15s" hover="color:var(--accent)">
+    <HButton onClick={onClick} s="border:none;background:transparent;padding:0;font:inherit;font-weight:500;color:var(--text);cursor:pointer;text-align:left;transition:color .15s" hover="color:var(--ov-mute)">
       {children}
     </HButton>
   );

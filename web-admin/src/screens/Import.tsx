@@ -33,7 +33,7 @@ import CountUp from "../design/CountUp";
 import { MONO, css, mix } from "../design/css";
 import { I_CHECK, I_CLOSE, I_EXCEL, Icon, Svg } from "../design/icons";
 import { Page } from "../design/table";
-import { HButton, ModalError, ST, StatusBadge } from "../design/ui";
+import { FlashError, HButton, ST, StatusBadge } from "../design/ui";
 import { STATUS_LABEL, date, dateTime, shortDateTime, som } from "../lib/cargo";
 import { emit } from "../lib/events";
 import ImportWaybill from "./ImportWaybill";
@@ -179,7 +179,7 @@ export default function Import({ toast }: { toast: Toast }) {
   const toWrite = (cnt?.new ?? 0) + (cnt?.update ?? 0);
   const missing = preview?.missing_required.length ?? 0;
   const step = done ? 4 : !preview ? 1 : missing ? 2 : 3;
-  const looksWaybill = !!preview && preview.headers.some((h) => /订单号|运单号|накладн/i.test(h));
+  const looksWaybill = !!preview && preview.headers.some((h) => /订单号|运单号|条形码|накладн/i.test(h));
 
   function openAsWaybill() {
     setHandoff(file);
@@ -243,9 +243,11 @@ export default function Import({ toast }: { toast: Toast }) {
               <span className="im-mode-i" style={css("background:var(--ov-stone);color:var(--ov-text)")}>
                 <Icon name="batches" size={18} />
               </span>
-              <span style={css("flex:1;min-width:0")}>
-                <span style={css("display:block;font-size:14px;font-weight:500;color:var(--text)")}>Похоже, это накладная из Китая</span>
-                <span style={css("display:block;font-size:12.5px;color:var(--text-3)")}>В ней номера заказов и накладной, а не клиенты и товары. Откройте её как накладную — найдём товары по коду и отметим «В пути».</span>
+              <span className="im-wh-txt" style={css("flex:1;min-width:0")}>
+                <span className="im-wh-t" style={css("display:block;font-size:14px;font-weight:500;color:var(--text)")}>Похоже, это накладная из Китая</span>
+                <span className="im-wh-d" style={css("display:block;font-size:12.5px;color:var(--text-3)")}>
+                  <span className="im-wh-x">В ней номера заказов и накладной, а не клиенты и товары. </span>Откройте её как накладную — найдём товары по коду и отметим «В пути».
+                </span>
               </span>
               <HButton onClick={openAsWaybill} className="wb-go" s="" hover="">
                 Открыть как накладную
@@ -264,11 +266,12 @@ export default function Import({ toast }: { toast: Toast }) {
                     <Svg paths={I_EXCEL} size={22} sw={1.7} />
                   </span>
                   <div style={css("flex:1 1 240px;min-width:0")}>
-                    <div style={css("font-size:15px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{file?.name ?? preview.filename}</div>
-                    <div style={css(NUM + ";font-size:12.5px;color:var(--text-3);margin-top:2px")}>
+                    <div className="im-file-n" style={css("font-size:15px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{file?.name ?? preview.filename}</div>
+                    <div className="im-file-m" style={css(NUM + ";font-size:12.5px;color:var(--text-3);margin-top:2px")}>
                       {cnt.total} {plural(cnt.total, "строка", "строки", "строк")} с данными · заголовки в строке {preview.header_row}
-                      {busy ? " · пересчитываю…" : ""}
                     </div>
+                    {/* Только для мобилки (на компе скрыто) */}
+                    <div className="im-file-st">Файл прочитан</div>
                   </div>
                   {preview.sheets.length > 1 && (
                     <span style={css("display:flex;align-items:center;gap:8px")}>
@@ -291,9 +294,21 @@ export default function Import({ toast }: { toast: Toast }) {
                   <HButton onClick={() => pickFile(null)} title="Убрать файл" aria-label="Убрать файл" className="im-x" s="" hover="">
                     <Svg paths={I_CLOSE} size={15} />
                   </HButton>
+                  {/* Только для мобилки: сводка по файлу плитками */}
+                  <div className="im-file-stats">
+                    <span className="r" title="Строк с данными">
+                      <b>{cnt.total}</b> <small>{plural(cnt.total, "строка", "строки", "строк")}</small>
+                    </span>
+                    <span className="h" title="Заголовки в строке">
+                      <small>шапка</small> <b>{preview.header_row}</b>
+                    </span>
+                    <span className="l" title="Лист">
+                      <small>лист</small> <b>{preview.sheet}</b>
+                    </span>
+                  </div>
                 </section>
     
-                {error && <ModalError text={error} />}
+                <FlashError title="Не получилось загрузить" text={error} onClose={() => setError("")} />
                 {done && (
                   <div className="im-done">
                     <span style={css("width:34px;height:34px;border-radius:11px;flex:none;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,#34D399,#16A34A)")}>
@@ -348,7 +363,7 @@ export default function Import({ toast }: { toast: Toast }) {
                   {/* Проверка */}
                   <aside className="im-card im-check">
                     <CardHead n={3} title="Проверка" hint="ничего не записано, пока не нажмёте «Импортировать»" />
-                    <div style={css("display:flex;align-items:baseline;gap:10px;margin-top:18px")}>
+                    <div className="im-ck-hero" style={css("display:flex;align-items:baseline;gap:10px;margin-top:18px")}>
                       <span style={css(NUM + ";font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1;color:var(--text)")}>
                         <CountUp text={String(toWrite)} />
                       </span>
@@ -359,7 +374,7 @@ export default function Import({ toast }: { toast: Toast }) {
                     <div className="im-bar">
                       {(["new", "update", "duplicate", "error"] as const).map((k) => (cnt[k] > 0 ? <span key={k} style={{ flexGrow: cnt[k], background: ACTION[k].grad }} /> : null))}
                     </div>
-                    <div style={css("display:flex;flex-direction:column;gap:2px;margin-top:10px")}>
+                    <div className="im-legs" style={css("display:flex;flex-direction:column;gap:2px;margin-top:10px")}>
                       {(
                         [
                           ["new", "Новые записи", "добавятся"],
@@ -376,12 +391,12 @@ export default function Import({ toast }: { toast: Toast }) {
                         </button>
                       ))}
                     </div>
-                    <div style={css("display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px")}>
+                    <div className="im-minis" style={css("display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px")}>
                       <MiniStat label="Новых клиентов" value={cnt.new_customers} />
                       <MiniStat label="Предупреждения" value={cnt.warnings} tone={cnt.warnings ? "var(--amber)" : undefined} onClick={cnt.warnings ? () => setFilter(filter === "warn" ? "all" : "warn") : undefined} />
                     </div>
     
-                    <div style={css("display:flex;flex-direction:column;gap:12px;margin-top:16px;padding-top:16px;border-top:1px dashed var(--border-2)")}>
+                    <div className="im-opts" style={css("display:flex;flex-direction:column;gap:12px;margin-top:16px;padding-top:16px;border-top:1px dashed var(--border-2)")}>
                       <Field label="Статус, если в строке не указан">
                         <Select<ItemStatus>
                           value={preview.default_status}
@@ -415,9 +430,9 @@ export default function Import({ toast }: { toast: Toast }) {
     
                     {missing > 0 && <div className="im-warn">Сопоставьте обязательные колонки: {preview.missing_required.join(", ")}</div>}
                     <HButton
-                      disabled={!toWrite || missing > 0 || busy}
-                      onClick={() => setConfirm(true)}
-                      className={"im-go" + (toWrite && !missing && !busy ? " on" : "")}
+                      disabled={!toWrite || missing > 0}
+                      onClick={() => !busy && setConfirm(true)}
+                      className={"im-go" + (toWrite && !missing ? " on" : "")}
                       s=""
                       hover=""
                     >
@@ -428,8 +443,8 @@ export default function Import({ toast }: { toast: Toast }) {
                 </div>
     
                 {/* Строки файла */}
-                <section className="im-card" style={css("padding:0;overflow:hidden")}>
-                  <div style={css("display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:16px 18px")}>
+                <section className="im-card im-rows" style={css("padding:0;overflow:hidden")}>
+                  <div className="im-rows-h" style={css("display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:16px 18px")}>
                     <div style={css("min-width:0;margin-right:auto")}>
                       <div style={css("font-size:15px;font-weight:500;color:var(--text)")}>Строки файла</div>
                       <div style={css("font-size:12.5px;color:var(--text-4)")}>что произойдёт с каждой строкой — ошибки и предупреждения подписаны прямо под ней</div>
@@ -453,11 +468,7 @@ export default function Import({ toast }: { toast: Toast }) {
             )
           )}
     
-          {!preview && error && (
-            <div style={css("margin-top:12px")}>
-              <ModalError text={error} />
-            </div>
-          )}
+          <FlashError title="Не получилось загрузить" text={preview ? "" : error} onClose={() => setError("")} className="fx-err-mt" />
     
           <History key={historyKey} toast={toast} />
     
@@ -646,8 +657,8 @@ function PreviewTable({ rows }: { rows: ImportRow[] }) {
   const [limit, setLimit] = useState(100);
   useEffect(() => setLimit(100), [rows.length]);
   return (
-    <div style={css("overflow-x:auto;border-top:1px solid var(--border-2)")}>
-      <div style={{ minWidth: 1040 }}>
+    <div className="im-tbl" style={css("overflow-x:auto;border-top:1px solid var(--border-2)")}>
+      <div className="im-tbl-in" style={{ minWidth: 1040 }}>
         <div className="im-row im-head">
           <span>Стр.</span>
           <span>Действие</span>

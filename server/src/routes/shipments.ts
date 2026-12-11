@@ -1,7 +1,8 @@
 /**
  * Накладные из Китая: китайская сторона присылает Excel со списком отправленных кодов
  * (订单号 / «Номер заказа» = код товара), номером накладной (运单号), датой отправки (发货时间)
- * и номером коробки (箱子编号).
+ * и номером коробки (箱子编号). Бывает и короткая выгрузка: строка-название сверху («星星1208»),
+ * дальше 条形码 (штрихкод = код товара) · 数量 · 时间 — тогда название и есть номер накладной.
  *
  *  - превью (ничего не пишет): какие коды нашлись у заказанных товаров — они станут «В пути»,
  *    какие уже на складе или выданы, каких нет в заказах, какие повторяются в файле;
@@ -33,12 +34,16 @@ function guessCol(header: string): Col | null {
   const h = header.toLowerCase();
   if (h.includes("运单号") || h.includes("накладн") || h.includes("waybill")) return "waybill";
   if (h.includes("订单号") || h.includes("номер заказа") || h.includes("tracking") || h.includes("трек")) return "code";
+  // Выгрузка со склада в Китае: «条形码» (штрихкод) = код товара.
+  if (h.includes("条形码") || h.includes("条码") || h.includes("barcode") || h.includes("штрих")) return "code";
   if (h.includes("客户代码") || h.includes("код клиента")) return "client";
   if (h.includes("入库") || h.includes("поступлен")) return "china_in";
   if (h.includes("发货") || h.includes("отправлен")) return "shipped";
   if (h.includes("到达") || h.includes("прибыт")) return "arrives";
   if (h.includes("箱") || h.includes("короб")) return "box";
   if (h.includes("商品") || h.includes("название")) return "name";
+  // Просто «时间» (время скана/отправки) — считаем датой отправки.
+  if (h.includes("时间") || h.includes("время") || h === "дата") return "shipped";
   return null;
 }
 
@@ -102,7 +107,14 @@ async function readWaybill(buffer: Buffer) {
       break;
     }
   }
-  if (!headerRow) throw badRequest("Не нашёл колонку «Номер заказа» (订单号) — это точно накладная?");
+  if (!headerRow) throw badRequest("Не нашёл колонку с кодом товара (订单号 или 条形码) — это точно накладная?");
+  // Название над шапкой («星星1208» — объединённая ячейка): если колонки с номером накладной нет, это он.
+  let title = "";
+  for (let r = 1; r < headerRow && !title; r++) {
+    const row = ws.getRow(r);
+    const texts = new Set(Array.from({ length: Math.max(ws.columnCount, row.cellCount) }, (_, i) => cellText(row.getCell(i + 1).value).trim()).filter(Boolean));
+    if (texts.size === 1) title = [...texts][0];
+  }
   const col: Partial<Record<Col, number>> = {};
   headers.forEach((h, i) => {
     const c = guessCol(h);
@@ -119,7 +131,7 @@ async function readWaybill(buffer: Buffer) {
       row: r,
       code,
       code_norm: normCode(code),
-      waybill: val("waybill"),
+      waybill: val("waybill") || title,
       shipped_at: parseDate(val("shipped")),
       arrives_at: parseDate(val("arrives")),
       china_in_at: parseDate(val("china_in")),

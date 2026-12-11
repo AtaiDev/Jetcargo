@@ -634,6 +634,7 @@ export function CustomerDetail({ toast }: { isDesktop: boolean; toast: Toast }) 
   const [editing, setEditing] = useState(false);
   const [paying, setPaying] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [chip, setChip] = useState<ChipKind | null>(null);
   const sel = useSelection(`${id}|${tab}`);
 
   const load = useCallback(() => {
@@ -744,6 +745,9 @@ export function CustomerDetail({ toast }: { isDesktop: boolean; toast: Toast }) 
   const rows = card.items.filter((i) => !tab || i.status === tab);
   const orders = new Set(card.items.map((i) => i.order_id)).size;
   const firstDate = card.items.reduce<string | null>((m, i) => (!m || i.order_date < m ? i.order_date : m), null);
+  const lastDate = card.items.reduce<string | null>((m, i) => (!m || i.order_date > m ? i.order_date : m), null);
+  // Чипы под именем: на телефоне по нажатию — шторка с подробностями.
+  const openChip = (k: ChipKind) => window.matchMedia("(max-width: 600px)").matches && setChip(k);
   const paidPct = t.sale ? Math.min(100, Math.round((t.paid / t.sale) * 100)) : 0;
 
   const orderSums = (() => {
@@ -792,22 +796,24 @@ export function CustomerDetail({ toast }: { isDesktop: boolean; toast: Toast }) 
             </span>
             <span className="cd-meta">
               {firstDate && (
-                <span className="cd-chip" title="Первый заказ">
-                  <Svg paths={[["rect", { x: 3, y: 4, width: 18, height: 18, rx: 2 }], ["path", { d: "M16 2v4M8 2v4M3 10h18" }]]} size={13} sw={2} />
-                  с <b>{date(firstDate)}</b>
-                </span>
+                <button type="button" className="cd-chip cd-chip-btn" title="Первый заказ" onClick={() => openChip("since")}>
+                  <Svg paths={CD_IC.cal} size={13} sw={2} />
+                  <span className="cd-chip-w">
+                    с <b>{date(firstDate)}</b>
+                  </span>
+                </button>
               )}
               {orders > 0 && (
-                <span className="cd-chip">
-                  <Svg paths={[["path", { d: "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" }], ["path", { d: "M3 6h18" }], ["path", { d: "M16 10a4 4 0 0 1-8 0" }]]} size={13} sw={2} />
-                  <b>{orders}</b> {plural(orders, "заказ", "заказа", "заказов")}
-                </span>
+                <button type="button" className="cd-chip cd-chip-btn" title={`${orders} ${plural(orders, "заказ", "заказа", "заказов")}`} onClick={() => openChip("orders")}>
+                  <Svg paths={CD_IC.bag} size={13} sw={2} />
+                  <b>{orders}</b> <span className="cd-chip-w">{plural(orders, "заказ", "заказа", "заказов")}</span>
+                </button>
               )}
               {t.items > 0 && (
-                <span className="cd-chip">
+                <button type="button" className="cd-chip cd-chip-btn" title={`${t.items} ${plural(t.items, "товар", "товара", "товаров")}`} onClick={() => openChip("items")}>
                   <Svg paths={CD_IC.box} size={13} sw={2} />
-                  <b>{t.items}</b> {plural(t.items, "товар", "товара", "товаров")}
-                </span>
+                  <b>{t.items}</b> <span className="cd-chip-w">{plural(t.items, "товар", "товара", "товаров")}</span>
+                </button>
               )}
             </span>
             {c.comment && <span className="cd-note">«{c.comment}»</span>}
@@ -958,6 +964,7 @@ export function CustomerDetail({ toast }: { isDesktop: boolean; toast: Toast }) 
 
         <BulkBar items={rows} selected={sel.selected} onClear={sel.clear} toast={toast} />
         {open !== null && <ItemModal id={open} toast={toast} onClose={() => setOpen(null)} />}
+        {chip && firstDate && <ChipSheet kind={chip} card={card} first={firstDate} last={lastDate} orders={orders} onClose={() => setChip(null)} />}
         {editing && (
           <CustomerForm
             customer={c}
@@ -1036,7 +1043,124 @@ export function CustomerDetail({ toast }: { isDesktop: boolean; toast: Toast }) 
   );
 }
 
-const CD_IC: Record<"phone" | "cash" | "pen" | "trash" | "box" | "bag" | "check" | "trend", PathDef> = {
+type ChipKind = "since" | "orders" | "items";
+
+/** Шторка по чипу под именем клиента (телефон): первый заказ, заказы или товары. */
+function ChipSheet({ kind, card, first, last, orders, onClose }: { kind: ChipKind; card: CustomerCard; first: string; last: string | null; orders: number; onClose: () => void }) {
+  const c = card.customer;
+  const t = card.totals;
+  const days = Math.max(0, Math.floor((Date.now() - new Date(first.slice(0, 10)).getTime()) / 86400000));
+  const word = (n: number, w: [string, string, string]) => `${n} ${plural(n, ...w)}`;
+  const W_IT: [string, string, string] = ["товар", "товара", "товаров"];
+  // Заказы клиента — сверху новые.
+  const list = (() => {
+    const m = new Map<number, { date: string; n: number; sale: number; debt: number }>();
+    for (const it of card.items) {
+      const o = m.get(it.order_id) ?? { date: it.order_date, n: 0, sale: 0, debt: 0 };
+      o.n += 1;
+      o.sale += it.sale;
+      o.debt += Math.max(0, it.debt);
+      m.set(it.order_id, o);
+    }
+    return [...m.values()].sort((x, y) => (x.date < y.date ? 1 : -1));
+  })();
+  const head = {
+    since: { title: "Клиент с нами", icon: CD_IC.cal },
+    orders: { title: "Заказы", icon: CD_IC.bag },
+    items: { title: "Товары", icon: CD_IC.box },
+  }[kind];
+
+  return (
+    <ModalShell title={head.title} subtitle={c.name} icon={<Svg paths={head.icon} size={18} sw={2} />} onClose={onClose}>
+      <div className="cds">
+        {kind === "since" && (
+          <>
+            <div className="cds-hero since">
+              <small>Первый заказ</small>
+              <b>{date(first.slice(0, 10))}</b>
+              <em>{days === 0 ? "сегодня" : `${word(days, ["день", "дня", "дней"])} назад`}</em>
+            </div>
+            <ul className="cds-list">
+              {last && (
+                <li>
+                  <span>Последний заказ</span>
+                  <b>{date(last.slice(0, 10))}</b>
+                </li>
+              )}
+              <li>
+                <span>Всего заказов</span>
+                <b>{orders}</b>
+              </li>
+              <li>
+                <span>В книге с</span>
+                <b>{date(c.created_at.slice(0, 10))}</b>
+              </li>
+            </ul>
+          </>
+        )}
+        {kind === "orders" && (
+          <>
+            <div className="cds-hero orders">
+              <small>Заказов</small>
+              <b>{orders}</b>
+              <em>на {som(t.sale)}</em>
+            </div>
+            <ul className="cds-list cds-ord">
+              {list.map((o, k) => (
+                <li key={k}>
+                  <span>
+                    <b>{date(o.date.slice(0, 10))}</b>
+                    <small>{word(o.n, W_IT)}</small>
+                  </span>
+                  <span className="cds-r">
+                    <b>{som(o.sale)}</b>
+                    {o.debt > 0 ? <small className="owe">долг {som(o.debt)}</small> : <small className="ok">оплачен</small>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {kind === "items" && (
+          <>
+            <div className="cds-hero items">
+              <small>Товаров</small>
+              <b>{t.items}</b>
+              <em>на {som(t.sale)}</em>
+            </div>
+            <div className="cds-grid">
+              <span className="warn">
+                <b>{t.ordered}</b>
+                <small>заказаны</small>
+              </span>
+              <span className="ok">
+                <b>{t.in_stock}</b>
+                <small>на складе</small>
+              </span>
+              <span className="ink">
+                <b>{t.issued}</b>
+                <small>выданы</small>
+              </span>
+            </div>
+            <ul className="cds-list">
+              <li>
+                <span>Оплачено</span>
+                <b>{som(t.paid)}</b>
+              </li>
+              <li>
+                <span>Не оплачено</span>
+                <b className={t.unpaid_items > 0 ? "owe" : ""}>{t.unpaid_items > 0 ? word(t.unpaid_items, W_IT) : "нет"}</b>
+              </li>
+            </ul>
+          </>
+        )}
+      </div>
+    </ModalShell>
+  );
+}
+
+const CD_IC: Record<"phone" | "cash" | "pen" | "trash" | "box" | "bag" | "check" | "trend" | "cal", PathDef> = {
+  cal: [["rect", { x: 3, y: 4, width: 18, height: 18, rx: 2 }], ["path", { d: "M16 2v4M8 2v4M3 10h18" }]],
   bag: [["path", { d: "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" }], ["path", { d: "M3 6h18" }], ["path", { d: "M16 10a4 4 0 0 1-8 0" }]],
   check: [["path", { d: "M22 11.1V12a10 10 0 1 1-5.9-9.1" }], ["path", { d: "m9 11 3 3L22 4" }]],
   trend: [["path", { d: "m22 7-8.5 8.5-5-5L2 17" }], ["path", { d: "M16 7h6v6" }]],

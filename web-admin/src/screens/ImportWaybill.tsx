@@ -29,7 +29,7 @@ import { Confirm } from "../components/cargo";
 import CountUp from "../design/CountUp";
 import { MONO, css, mix } from "../design/css";
 import { I_CLOSE, I_EXCEL, Icon, Svg } from "../design/icons";
-import { HButton, ModalError, ST } from "../design/ui";
+import { FlashError, HButton, ST } from "../design/ui";
 import { date, dateTime, shortDateTime, som } from "../lib/cargo";
 import { emit } from "../lib/events";
 
@@ -57,13 +57,42 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
   const [done, setDone] = useState<{ counts: WaybillCounts; waybill: string; updated: boolean } | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Текущий файл (чтобы поздний ответ сервера по старому файлу не вернул экран)
+  const fileRef = useRef<File | null>(null);
+  // После сохранения: показываем итог ~4 с, потом плавно возвращаемся к началу
+  const [leaving, setLeaving] = useState(false);
+  const backTimers = useRef<number[]>([]);
+  const clearBack = useCallback(() => {
+    backTimers.current.forEach((t) => window.clearTimeout(t));
+    backTimers.current = [];
+    setLeaving(false);
+  }, []);
+  useEffect(() => () => backTimers.current.forEach((t) => window.clearTimeout(t)), []);
+  // Значок «уже загружена» рядом с номером: по клику — всплывашка с пояснением
+  const [loadedOpen, setLoadedOpen] = useState(false);
+  const loadedRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!loadedOpen) return;
+    const down = (e: PointerEvent) => {
+      if (!loadedRef.current?.contains(e.target as Node)) setLoadedOpen(false);
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setLoadedOpen(false);
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [loadedOpen]);
 
   const run = useCallback(async (f: File) => {
     setBusy(true);
     setError("");
     try {
-      setPreview(await previewWaybill(f));
+      const p = await previewWaybill(f);
+      if (fileRef.current === f) setPreview(p);
     } catch (e) {
+      if (fileRef.current !== f) return;
       setPreview(null);
       setError(apiError(e, "Не удалось прочитать накладную"));
     } finally {
@@ -73,6 +102,9 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
 
   const pickFile = useCallback(
     (f: File | null) => {
+      clearBack();
+      fileRef.current = f;
+      setLoadedOpen(false);
       setDone(null);
       setFile(f);
       setPreview(null);
@@ -80,13 +112,20 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
       if (f) run(f);
       if (inputRef.current) inputRef.current.value = "";
     },
-    [run]
+    [run, clearBack]
   );
 
   // Файл, брошенный в обычный импорт и узнанный как накладная, — сразу разбираем.
   useEffect(() => {
     if (initialFile) pickFile(initialFile);
   }, [initialFile, pickFile]);
+
+  // Плавно убрать итог и вернуться к стартовому экрану
+  function goBack() {
+    backTimers.current.forEach((t) => window.clearTimeout(t));
+    setLeaving(true);
+    backTimers.current = [window.setTimeout(() => pickFile(null), 450)];
+  }
 
   async function save() {
     if (!file || !preview) return;
@@ -100,6 +139,7 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
       emit("cargo:changed");
       setHistoryKey((k) => k + 1);
       run(file);
+      backTimers.current.push(window.setTimeout(goBack, 4000));
     } catch (e) {
       setError(apiError(e, "Не удалось сохранить накладную"));
     } finally {
@@ -110,29 +150,26 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
   const cnt = preview?.counts;
   const rows = (preview?.rows ?? []).filter((r) => filter === "all" || r.state === filter);
   const w = preview?.waybills[0];
+  const goText = saving ? "Сохраняю…" : w?.loaded ? "Обновить накладную" : cnt?.transit_items ? "Отметить «В пути»" : "Сохранить накладную";
 
   return (
     <>
       <input ref={inputRef} type="file" accept=".xlsx" style={css("display:none")} onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
-      {error && (
-        <div style={css("margin-bottom:12px")}>
-          <ModalError text={error} />
-        </div>
-      )}
+      <FlashError title="Не получилось загрузить" text={error} onClose={() => setError("")} className="fx-err-mb" />
 
       {!preview || !cnt || !w ? (
         <WStart busy={busy} fileName={file?.name} onPick={() => inputRef.current?.click()} onDrop={pickFile} />
       ) : (
         <>
           {/* Файл */}
-          <section className="im-file">
+          <section className={"im-file" + (leaving ? " wb-out" : "")}>
             <span className="im-file-icon wb-icon">
               <Svg paths={I_EXCEL} size={22} sw={1.7} />
             </span>
             <div style={css("flex:1 1 240px;min-width:0")}>
-              <div style={css("font-size:15px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{file?.name ?? preview.filename}</div>
-              <div style={css(NUM + ";font-size:12.5px;color:var(--text-3);margin-top:2px")}>
-                {cnt.rows} {plural(cnt.rows, "строка", "строки", "строк")} · лист «{preview.sheet}»{busy ? " · пересчитываю…" : ""}
+              <div className="im-file-n" style={css("font-size:15px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{file?.name ?? preview.filename}</div>
+              <div className="im-file-m" style={css(NUM + ";font-size:12.5px;color:var(--text-3);margin-top:2px")}>
+                {cnt.rows} {plural(cnt.rows, "строка", "строки", "строк")} · лист «{preview.sheet}»
               </div>
             </div>
             <HButton onClick={() => inputRef.current?.click()} className="im-ghost" s="" hover="">
@@ -144,30 +181,89 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
           </section>
 
           {done && (
-            <section className="wb-done">
-              <span className="wb-done-i">✓</span>
-              <span style={css("flex:1;min-width:0")}>
-                <span style={css("display:block;font-size:14px;font-weight:500;color:var(--text)")}>
+            <section className={"wb-done" + (leaving ? " wb-out" : "")}>
+              <span className="wb-done-i">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 12.5l4.5 4.5L19 7.5" />
+                </svg>
+              </span>
+              <span className="wb-done-txt" style={css("flex:1;min-width:0")}>
+                <span className="wb-done-t" style={css("display:block;font-size:14px;font-weight:500;color:var(--text)")}>
                   {done.updated ? "Накладная обновлена" : "Накладная загружена"}: {done.counts.transit_items} {plural(done.counts.transit_items, "товар", "товара", "товаров")} в пути
                 </span>
-                <span style={css("display:block;font-size:12.5px;color:var(--text-3)")}>
-                  {done.waybill} · на приёме скан переведёт их «На склад»
+                <span className="wb-done-s" style={css("display:block;font-size:12.5px;color:var(--text-3)")}>
+                  <span className="wb-done-n">{done.waybill}</span> · на приёме скан переведёт их «На склад»
                 </span>
               </span>
-              <HButton onClick={() => nav("/orders?status=in_transit")} className="im-ghost" s="" hover="">
+              <HButton onClick={() => nav("/orders?status=in_transit")} className="im-ghost wb-done-go" s="" hover="">
                 Открыть «В пути» в заказах
               </HButton>
+              <button type="button" className="wb-done-x" aria-label="Закрыть" title="Закрыть" onClick={goBack}>
+                <Svg paths={I_CLOSE} size={14} sw={2.2} />
+              </button>
             </section>
           )}
 
           {/* Накладная: что в ней и что станет «В пути» */}
-          <section className="wb-hero">
+          <section className={"wb-hero" + (leaving ? " wb-out" : "")}>
             <div style={css("min-width:0")}>
               <div style={css("font-size:12px;color:var(--sky)")}>Накладная из Китая</div>
-              <div className="wb-number">{w.waybill}</div>
+              <div className="wb-num-row">
+                {/* --len: «ширина» номера в знаках (иероглиф ≈ 1.67 знака) — на мобилке шрифт подгоняется под строку */}
+                <div className="wb-number" style={{ ["--len" as string]: [...w.waybill].reduce((n, ch) => n + (/[⺀-鿿＀-￯]/.test(ch) ? 1.67 : 1), 0) }}>
+                  {w.waybill}
+                </div>
+                {w.loaded && !done && (
+                  <span className="wb-loaded" ref={loadedRef}>
+                    <button
+                      type="button"
+                      className={"wb-loaded-b" + (loadedOpen ? " on" : "")}
+                      aria-expanded={loadedOpen}
+                      aria-label="Накладная уже загружена — подробнее"
+                      onClick={() => setLoadedOpen((o) => !o)}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" shapeRendering="geometricPrecision" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                        <path d="M3 3v5h5M12 7v5l4 2" />
+                      </svg>
+                    </button>
+                    {loadedOpen && (
+                      <span className="wb-loaded-pop" role="dialog" aria-label="Накладная уже загружена">
+                        <span className="wb-loaded-h">
+                          <span className="wb-loaded-ic">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" shapeRendering="geometricPrecision" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                        <path d="M3 3v5h5M12 7v5l4 2" />
+                      </svg>
+                          </span>
+                          <span className="wb-loaded-ht">
+                            <b>Уже загружена</b>
+                            <small>{dateTime(w.loaded.at)}</small>
+                          </span>
+                        </span>
+                        <span className="wb-loaded-t">Повторная загрузка обновит её данные.</span>
+                      </span>
+                    )}
+                  </span>
+                )}
+              </div>
               <div style={css("display:flex;flex-wrap:wrap;gap:6px;margin-top:10px")}>
-                {w.shipped_at && <span className="wb-chip">отправлена {date(w.shipped_at)}</span>}
-                {w.arrives_at && <span className="wb-chip">прибытие {date(w.arrives_at)}</span>}
+                {w.shipped_at && (
+                  <span className="wb-chip">
+                    <span className="wb-chip-l" data-s="отпр.">
+                      отправлена
+                    </span>{" "}
+                    {date(w.shipped_at)}
+                  </span>
+                )}
+                {w.arrives_at && (
+                  <span className="wb-chip">
+                    <span className="wb-chip-l" data-s="приб.">
+                      прибытие
+                    </span>{" "}
+                    {date(w.arrives_at)}
+                  </span>
+                )}
                 <span className="wb-chip">
                   {cnt.codes} {plural(cnt.codes, "код", "кода", "кодов")}
                 </span>
@@ -191,14 +287,39 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
               <span style={css(NUM + ";font-size:12.5px;color:var(--text-3)")}>
                 {cnt.customers} {plural(cnt.customers, "клиент", "клиента", "клиентов")} · на {som(cnt.transit_sum)}
               </span>
-              <HButton onClick={save} disabled={saving || busy || !cnt.codes} className="wb-go" s="" hover="">
-                {saving ? "Сохраняю…" : w.loaded ? "Обновить накладную" : cnt.transit_items ? `Отметить «В пути»` : "Сохранить накладную"}
+              {/* Только для мобилки (на компе скрыто): то же самое плитками */}
+              <div className="wb-cta-stats">
+                <span>
+                  <b>
+                    <CountUp text={String(cnt.transit_items)} />
+                  </b>
+                  <small>товаров</small>
+                </span>
+                <span>
+                  <b>{cnt.customers}</b>
+                  <small>клиентов</small>
+                </span>
+                <span>
+                  <b>{som(cnt.transit_sum)}</b>
+                  <small>на сумму</small>
+                </span>
+              </div>
+              <HButton
+                onClick={save}
+                disabled={saving || busy || !cnt.codes}
+                className={"wb-go" + (saving ? " busy" : "")}
+                aria-label={goText}
+                data-tip={goText}
+                s=""
+                hover=""
+              >
+                {goText}
               </HButton>
             </div>
           </section>
 
           {/* Итоги — они же фильтры таблицы */}
-          <div className="wb-tiles">
+          <div className={"wb-tiles" + (leaving ? " wb-out" : "")}>
             {(["transit", "arrived", "not_found", "dup"] as WaybillState[]).map((k) => (
               <button key={k} type="button" className={"wb-tile" + (filter === k ? " on" : "")} style={{ ["--c" as string]: STATE[k].dot }} onClick={() => setFilter(filter === k ? "all" : k)}>
                 <span style={css("display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text-3)")}>
@@ -209,17 +330,18 @@ export default function ImportWaybill({ toast, initialFile }: { toast: Toast; in
               </button>
             ))}
           </div>
-          {filter === "not_found" && cnt.not_found > 0 && (
+          {!done && filter === "not_found" && cnt.not_found > 0 && (
             <div className="wb-note" style={css("margin:0 0 12px")}>
               Этих кодов нет ни у одного товара. Если товар есть — впишите код в его карточку: он сам станет «В пути», накладную загружать заново не нужно.
             </div>
           )}
 
-          <WTable rows={rows} />
+          {/* После сохранения таблица уже не нужна — прячем */}
+          {!done && <WTable rows={rows} />}
         </>
       )}
 
-      <WHistory key={historyKey} toast={toast} />
+      <WHistory reload={historyKey} toast={toast} />
     </>
   );
 }
@@ -273,7 +395,7 @@ function WStart({ busy, fileName, onPick, onDrop }: { busy: boolean; fileName?: 
         sub="Excel, который присылает Китай"
         cols={["订单号 / Номер заказа *", "运单号 / Номер накладной", "发货时间 / Время отправления", "箱子编号 / Номер коробки", "入库时间 / Время поступления"]}
         tips={[
-          ["search", "Найдём по коду", "номер заказа = код товара"],
+          ["search", "Найдём по коду", "订单号 или 条形码 = код товара"],
           ["truck", "Статус «В пути»", "с накладной и датой"],
           ["scan", "На приёме", "скан → «На складе»"],
         ]}
@@ -362,7 +484,7 @@ function WTable({ rows }: { rows: WaybillPreview["rows"] }) {
 
 // --- Загруженные накладные ------------------------------------------------------------------------
 
-function WHistory({ toast }: { toast: Toast }) {
+function WHistory({ toast, reload }: { toast: Toast; reload: number }) {
   const [list, setList] = useState<Shipment[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [cache, setCache] = useState<Record<number, ShipmentDetail>>({});
@@ -375,7 +497,12 @@ function WHistory({ toast }: { toast: Toast }) {
       .then(setList)
       .catch(() => setList([]));
   }, []);
-  useEffect(load, [load]);
+  // После сохранения обновляем список на месте (без пересоздания карточек — иначе они
+  // заново проигрывают появление и браузер иногда не дорисовывает одну из них)
+  useEffect(() => {
+    setCache({});
+    load();
+  }, [load, reload]);
 
   const want = (id: number) => {
     if (cache[id]) return;

@@ -403,6 +403,29 @@ function BatchDetail({ id, toast, onChanged, onDeleted }: { id: number; toast: T
             )}
           </span>
         </div>
+        {/* Только телефон: сводка плитками */}
+        <div className="bx-stats">
+          <span>
+            <b>{items.length}</b>
+            <small>товары</small>
+          </span>
+          <span>
+            <b>{live.customers}</b>
+            <small>клиенты</small>
+          </span>
+          <span className="ok">
+            <b>{live.inStock}</b>
+            <small>на складе</small>
+          </span>
+          <span className="ink">
+            <b>{live.issued}</b>
+            <small>выдано</small>
+          </span>
+          <i className="bx-stats-bar" aria-hidden>
+            {live.inStock > 0 && <i className="ok" style={{ flexGrow: live.inStock }} />}
+            {live.issued > 0 && <i className="ink" style={{ flexGrow: live.issued }} />}
+          </i>
+        </div>
         <SlideTabs<"open" | "closed">
           value={batch.status}
           onChange={(s) => s !== batch.status && setStatus(s)}
@@ -531,7 +554,15 @@ function BatchDetail({ id, toast, onChanged, onDeleted }: { id: number; toast: T
           <span className="bx-items-t">
             <b>Товары партии</b>
             <small>
-              {items.length} {plural(items.length, "товар", "товара", "товаров")} · {live.customers} {plural(live.customers, "клиент", "клиента", "клиентов")} · на {som(live.sale)}
+              <span>
+                <b>{items.length}</b> {plural(items.length, "товар", "товара", "товаров")}
+              </span>
+              <span>
+                <b>{live.customers}</b> {plural(live.customers, "клиент", "клиента", "клиентов")}
+              </span>
+              <span>
+                на <b>{som(live.sale)}</b>
+              </span>
             </small>
           </span>
           {selected.size > 0 && (

@@ -4,7 +4,7 @@
  * сколько сделал (с полосой к лучшему в команде), когда был, включатель входа и «Изменить».
  * Справа — роли и права. Только администратор.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiError } from "../api/client";
 import { createUser, listUsers, updateUser, type User } from "../api/domain";
@@ -374,8 +374,8 @@ function RolesPanel() {
         </div>
       </section>
       <div className="rp-note">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11v5 M12 8h.01" />
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" shapeRendering="geometricPrecision" aria-hidden>
+          <path d="M12 10.5v7M12 6.6h.01" />
         </svg>
         <span>Отключённый сотрудник не может войти, но всё, что он сделал, остаётся в журнале.</span>
       </div>
@@ -406,11 +406,23 @@ function StaffForm({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const strength = pwStrength(password);
+  // Плавное закрытие: сначала анимация ухода, потом размонтирование.
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
+  const leaveTimer = useRef(0);
+  function leave(after: () => void) {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    leaveTimer.current = window.setTimeout(after, window.matchMedia("(max-width:600px)").matches ? 330 : 260);
+  }
+  const close = () => leave(onClose);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  });
 
   async function save() {
     setError("");
@@ -420,10 +432,12 @@ function StaffForm({
     try {
       if (user) {
         await updateUser(user.id, { full_name: fullName, role, ...(password ? { password } : {}), ...(!self && active !== user.is_active ? { is_active: active } : {}) });
-        onSaved(`Сотрудник ${user.login} сохранён`);
+        const msg = `Сотрудник ${user.login} сохранён`;
+        leave(() => onSaved(msg));
       } else {
         await createUser({ login: login.trim(), full_name: fullName, role, password });
-        onSaved(`Сотрудник ${login.trim()} создан`);
+        const msg = `Сотрудник ${login.trim()} создан`;
+        leave(() => onSaved(msg));
       }
     } catch (e) {
       setError(apiError(e));
@@ -434,8 +448,8 @@ function StaffForm({
   const name = fullName.trim() || login.trim() || "Новый сотрудник";
   const letter = (name.match(/\p{L}/u)?.[0] ?? "?").toUpperCase();
   return createPortal(
-    <div className="md-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="md-dialog ovp sm2" role="dialog" aria-modal="true" aria-label={user ? "Сотрудник" : "Новый сотрудник"} style={{ width: 520 }}>
+    <div className={"md-overlay sm2-ov" + (leaving ? " out" : "")} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className={"md-dialog ovp sm2" + (leaving ? " out" : "")} role="dialog" aria-modal="true" aria-label={user ? "Сотрудник" : "Новый сотрудник"} style={{ width: 520 }}>
         <div className={"sm2-cover" + (role === "admin" ? " adm" : "")}>
           <span className="sm2-av">
             {letter}
@@ -449,7 +463,7 @@ function StaffForm({
             <b>{name}</b>
             <small>{login.trim() ? "@" + login.trim() : "логин для входа"}</small>
           </span>
-          <button type="button" className="sm2-x" onClick={onClose} aria-label="Закрыть">
+          <button type="button" className="sm2-x" onClick={close} aria-label="Закрыть">
             <Svg paths={I_CLOSE} size={14} sw={2.2} />
           </button>
         </div>
@@ -535,7 +549,7 @@ function StaffForm({
           <ModalError text={error} />
         </div>
         <div className="sm2-foot">
-          <button type="button" className="sm2-cancel" onClick={onClose}>
+          <button type="button" className="sm2-cancel" onClick={close}>
             Отмена
           </button>
           <button type="button" className="sm2-save" onClick={save} disabled={busy}>

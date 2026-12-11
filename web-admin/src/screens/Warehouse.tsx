@@ -204,7 +204,10 @@ function Items({ toast }: { isDesktop: boolean; toast: Toast }) {
         />
         <button type="button" className={"wx-toggle" + (old ? " on" : "")} onClick={() => setOld(!old)} aria-pressed={old} title={stage === "in_stock" ? "Товары, которые лежат на складе дольше недели" : "Заказы, которые ждём дольше двух недель"}>
           <Svg paths={I_CLOCK as PathDef} size={14} sw={2.1} />
-          {stage === "in_stock" ? `Лежат ${OLD_STOCK}+ дней` : `Ждём ${OLD_ORDER}+ дней`}
+          <span>
+            <span className="wx-tg-l">{stage === "in_stock" ? "Лежат " : "Ждём "}</span>
+            {stage === "in_stock" ? `${OLD_STOCK}+ дней` : `${OLD_ORDER}+ дней`}
+          </span>
           <em>{cnt(pay, true) ?? "…"}</em>
         </button>
         <label className="rx-as-in od-search">
@@ -691,6 +694,7 @@ function ListRow({ it, inStock, sub, on, onToggle, onOpen }: { it: Item; inStock
   const pay = payOf(it.sale, it.debt);
   const age = ageOf(it);
   const tr = it.stage === "in_transit";
+  const nav = useNavigate();
   return (
     <div className={"wx-lr" + (sub ? " sub" : "") + (on ? " on" : "")} onClick={() => onOpen(it.id)} title="Открыть карточку товара">
       <Tick on={on} onToggle={onToggle} />
@@ -704,6 +708,20 @@ function ListRow({ it, inStock, sub, on, onToggle, onOpen }: { it: Item; inStock
             <small>{it.customer_phone || "без телефона"}</small>
           </span>
         </span>
+      )}
+      {!sub && (
+        <button
+          type="button"
+          className="wx-go"
+          onClick={(e) => {
+            e.stopPropagation();
+            nav(`/customers/${it.customer_id}`);
+          }}
+          aria-label="Открыть клиента"
+          title="Открыть клиента"
+        >
+          <Svg paths={[["path", { d: "M7 17 17 7M8 7h9v9" }]]} size={14} sw={2.2} />
+        </button>
       )}
       <span className="wx-li">
         <b>{it.name}</b>
@@ -733,6 +751,7 @@ function ListRow({ it, inStock, sub, on, onToggle, onOpen }: { it: Item; inStock
 
 /** Список: товары сгруппированы по клиенту — сводка строкой, по клику плавно раскрываются товары. */
 function List({ groups, inStock, selected, onSelect, onOpen }: { groups: Item[][]; inStock: boolean; selected: Set<number>; onSelect: (ids: number[], on: boolean) => void; onOpen: (id: number) => void }) {
+  const nav = useNavigate();
   const [open, setOpen] = useState<Set<number>>(new Set());
   const ids = groups.flat().map((r) => r.id);
   const allOn = ids.length > 0 && ids.every((id) => selected.has(id));
@@ -744,6 +763,14 @@ function List({ groups, inStock, selected, onSelect, onOpen }: { groups: Item[][
       else n.add(cid);
       return n;
     });
+  // Телефон: и один товар показываем карточкой «1 товар» с раскрытием — как у остальных.
+  const [mob, setMob] = useState(() => window.matchMedia("(max-width:760px)").matches);
+  useEffect(() => {
+    const m = window.matchMedia("(max-width:760px)");
+    const on = () => setMob(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
   return (
     <div className="ov-card paper wx-tbl">
       <div className="wx-lh">
@@ -757,7 +784,7 @@ function List({ groups, inStock, selected, onSelect, onOpen }: { groups: Item[][
       </div>
       {groups.map((g) => {
         const first = g[0];
-        if (g.length === 1) {
+        if (g.length === 1 && !mob) {
           return (
             <div key={first.customer_id} className="wx-grp">
               <ListRow it={first} inStock={inStock} on={selected.has(first.id)} onToggle={(on) => onSelect([first.id], on)} onOpen={onOpen} />
@@ -786,6 +813,18 @@ function List({ groups, inStock, selected, onSelect, onOpen }: { groups: Item[][
                   <small>{first.customer_phone || "без телефона"}</small>
                 </span>
               </span>
+              <button
+                type="button"
+                className="wx-go"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  nav(`/customers/${first.customer_id}`);
+                }}
+                aria-label="Открыть клиента"
+                title="Открыть клиента"
+              >
+                <Svg paths={[["path", { d: "M7 17 17 7M8 7h9v9" }]]} size={15} sw={2.2} />
+              </button>
               <span className="wx-cnt">
                 <span className="wx-cnt-i">
                   <Svg paths={I_BOX} size={15} sw={1.8} />
@@ -921,8 +960,59 @@ function Scans({ toast }: { toast: Toast }) {
     return g;
   }, [data]);
 
+  // Телефон: дата текущего дня — отдельной фиксированной плашкой сверху (не «липкий» блок —
+  // тот на мобильных подрагивает при прокрутке). Показываем, когда шапка дня ушла вверх.
+  const [stuck, setStuck] = useState<{ day: string; top: number } | null>(null);
+  useEffect(() => {
+    if (!window.matchMedia("(max-width:760px)").matches) return;
+    const box = top.current;
+    if (!box) return;
+    let sc: HTMLElement | Window = window;
+    for (let el = box.parentElement; el; el = el.parentElement) {
+      const oy = getComputedStyle(el).overflowY;
+      if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight) {
+        sc = el;
+        break;
+      }
+    }
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      const edge = sc === window ? 0 : (sc as HTMLElement).getBoundingClientRect().top;
+      const heads = Array.from(box.querySelectorAll<HTMLElement>(".wx-sday"));
+      let cur: string | null = null;
+      for (const h of heads) {
+        const rc = h.getBoundingClientRect();
+        if (rc.top < edge + 4 && rc.bottom > edge + 70) cur = h.dataset.day ?? null;
+      }
+      setStuck((o) => (cur ? (o && o.day === cur && o.top === edge ? o : { day: cur, top: edge }) : null));
+    };
+    const on = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+    check();
+    sc.addEventListener("scroll", on, { passive: true });
+    window.addEventListener("resize", on);
+    return () => {
+      sc.removeEventListener("scroll", on);
+      window.removeEventListener("resize", on);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [days]);
+  const stuckDate = stuck ? new Date(`${stuck.day}T00:00:00`) : null;
+  const stuckT = stuck ? dayTitle(stuck.day) : null;
+
   return (
     <>
+      {stuck && stuckDate && stuckT && (
+        <div className="wx-fixday" style={{ top: stuck.top }} aria-hidden>
+          <span className="wx-fixday-in">
+            <i>{MONTHS[stuckDate.getMonth()].slice(0, 3)}</i>
+            <b>{stuckDate.getDate()}</b>
+            <small>{stuckT.title === "Сегодня" || stuckT.title === "Вчера" ? stuckT.title.toLowerCase() : stuckT.sub}</small>
+          </span>
+        </div>
+      )}
       <div className="od-tools wx-tools">
         <SlideTabs<ScanResult | "">
           value={result}
@@ -958,7 +1048,7 @@ function Scans({ toast }: { toast: Toast }) {
             const t = dayTitle(g.day);
             const by = (k: ScanResult) => g.rows.filter((x) => x.result === k).length;
             return (
-              <div key={g.day} className="wx-sday">
+              <div key={g.day} className="wx-sday" data-day={g.day}>
                 <div className="wx-day2">
                   <div className="wx-day2-in">
                   <span className="wx-cal">
@@ -1066,7 +1156,10 @@ function ScanLine({ s, onOpen, sub }: { s: ScanRow; onOpen: (id: number) => void
         ) : (
           <b className="miss">{s.code}</b>
         )}
-        <small>{s.item_name ? `${s.code}${s.order_item_id && s.scan_no > 1 ? ` · скан №${s.scan_no}` : ""}` : "такого кода нет в заказах"}</small>
+        <small>
+          {s.item_name ? s.code : "такого кода нет в заказах"}
+          {s.item_name && s.order_item_id && s.scan_no > 1 ? <span className="wx-scan-no"> · скан №{s.scan_no}</span> : null}
+        </small>
       </span>
       <span>
         <span className={"rx-pill-st " + r.tone}>{r.label}</span>

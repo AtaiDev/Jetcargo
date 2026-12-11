@@ -110,7 +110,7 @@ try {
   spreadDates();
   await writeImportSample();
   console.log(`✓ Тестовая база готова: ${FILE}`);
-  console.log(`  клиентов ${s.customers}, товаров ${s.items}: ждут приёма ${s.ordered}, на складе ${s.inStock}, выдано ${s.issued}; выдач ${s.issues}, партий 12`);
+  console.log(`  клиентов ${s.customers}, товаров ${s.items}: ждут приёма ${s.ordered}, на складе ${s.inStock}, выдано ${s.issued}; выдач ${s.issues}, уведомлено ${s.notified}, партий 12`);
   console.log(`  вход: логин и пароль из server/.env (${LOGIN}); сотрудники sklad и kassa — пароль ${STAFF_PASSWORD}`);
   console.log("  приём сканером: коды TEST001 … TEST010 ждут приёма, TEST050 — два товара одним кодом,");
   console.log("                  TEST100 уже на складе, TEST200 уже выдан, TEST999 — такого кода нет");
@@ -364,6 +364,24 @@ async function fill() {
   }
   await S("POST", "/scan", { code: "TEST200" }); // повторный скан уже выданного
 
+  // Уведомления о приходе — очередь «Ждут выдачи» на «Выдаче»: части клиентов с товаром на складе
+  // уже написали (с весом посылки и без веса); каждому четвёртому потом пришёл ещё товар (докладка).
+  let notified = 0;
+  {
+    const stock = (await A("GET", "/items?status=in_stock&limit=500")).rows;
+    const byC = new Map();
+    for (const it of stock) byC.set(it.customer_id, [...(byC.get(it.customer_id) ?? []), it]);
+    for (const [cid, list] of byC) {
+      if (notified >= 24) break;
+      if (rnd() < 0.3) continue;
+      const more = notified % 4 === 0 && list.length > 1;
+      const sent = more ? list.slice(0, -1) : list;
+      const kg = rnd() < 0.75 ? Math.round((0.4 + rnd() * 7.5) * 100) / 100 : undefined;
+      await A("POST", "/notify", { customer_id: cid, item_ids: sent.map((x) => x.id), weight_kg: kg, message: "Ваш товар прибыл и ждёт вас на складе", phone: list[0].customer_phone ?? "" });
+      notified++;
+    }
+  }
+
   // Правки товара — для истории изменений и журнала.
   const some = (await items(customers[0].id))[0];
   if (some) await A("PATCH", `/items/${some.id}`, { comment: "клиент просил упаковать отдельно" });
@@ -411,6 +429,7 @@ async function fill() {
     inStock: counts.in_stock,
     issued: counts.issued,
     issues,
+    notified,
   };
 }
 
@@ -500,6 +519,14 @@ function spreadDates() {
     }
     orderAt.run(iso(created), it.order_id, iso(created));
   }
+  // Несколько последних выдач — сегодня: на «Выдаче» видно «Выдано сегодня» и «Принято сегодня».
+  {
+    const from = new Date(now);
+    from.setHours(9, 0, 0, 0);
+    const lo = from < now ? from : new Date(now.getTime() - 3 * 3600000);
+    const hi = new Date(now.getTime() - 5 * 60000);
+    for (const [id] of [...issueAt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)) issueAt.set(id, between(lo, hi));
+  }
   // Выдача целиком — по последнему товару в ней: все её товары и оплаты в один момент.
   for (const [id, d] of issueAt) {
     const t = iso(d);
@@ -524,6 +551,19 @@ function spreadDates() {
     if (hi < lo) hi = lo;
     const t = iso(workBetween(lo, hi));
     for (const l of mine) setPay.run(t, t, l.id);
+  }
+  // Уведомления — после прихода их товаров, в рабочие часы.
+  const setNote = db.prepare("UPDATE notifications SET sent_at = ? WHERE id = ?");
+  for (const n of db.prepare("SELECT id, item_ids FROM notifications").all()) {
+    let ids = [];
+    try {
+      ids = JSON.parse(n.item_ids).map(Number);
+    } catch {
+      ids = [];
+    }
+    const arr = ids.map((id) => itemTimes.get(id)?.arrived).filter(Boolean);
+    if (!arr.length) continue;
+    setNote.run(iso(workBetween(new Date(Math.max(...arr.map((d) => d.getTime()))), now)), n.id);
   }
   // Ненайденные коды — в последние дни.
   for (const s of db.prepare("SELECT id FROM scans WHERE order_item_id IS NULL").all()) {

@@ -345,13 +345,15 @@ warehouseRouter.get("/issues/credit", (_req, res) => {
     [],
     "ORDER BY issued_at"
   );
-  const by = new Map<number, { id: number; name: string; phone: string; items: number; debt: number; since: string; last: string; item_ids: number[] }>();
+  type Line = { id: number; name: string; code: string; qty: number; sale: number; debt: number; issued_at: string | null };
+  const by = new Map<number, { id: number; name: string; phone: string; items: number; debt: number; since: string; last: string; item_ids: number[]; lines: Line[] }>();
   for (const i of list) {
-    const r = by.get(i.customer_id) ?? { id: i.customer_id, name: i.customer_name, phone: i.customer_phone, items: 0, debt: 0, since: i.issued_at ?? "", last: i.issued_at ?? "", item_ids: [] };
+    const r = by.get(i.customer_id) ?? { id: i.customer_id, name: i.customer_name, phone: i.customer_phone, items: 0, debt: 0, since: i.issued_at ?? "", last: i.issued_at ?? "", item_ids: [], lines: [] };
     r.items += 1;
     r.debt = Math.round((r.debt + i.debt) * 100) / 100;
     r.last = i.issued_at ?? r.last;
     r.item_ids.push(i.id);
+    r.lines.push({ id: i.id, name: i.name, code: i.code ?? "", qty: i.qty, sale: i.sale, debt: i.debt, issued_at: i.issued_at ?? null });
     by.set(i.customer_id, r);
   }
   res.json([...by.values()].sort((a, b) => b.debt - a.debt));

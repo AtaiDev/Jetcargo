@@ -8,14 +8,15 @@
  *  - ниже — быстрые клавиши.
  * Тема и масштаб сохраняются в localStorage и применяются сразу (см. design/prefs).
  */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { apiError } from "../api/client";
 import { getEnvironment, getSettings, updateSettings } from "../api/domain";
 import { useAuth } from "../auth/AuthContext";
 
 import { ICONS, I_CHECK, Icon, Svg } from "../design/icons";
-import { SCALES, usePrefs, type Theme } from "../design/prefs";
+import { SCALES, usePrefs, type SeasonPref, type Theme } from "../design/prefs";
+import { seasonOf, type Season } from "../design/SeasonFx";
 import { SCAN_EVENTS, SOUND_SETS, isDefaultSounds, previewSound, resetSoundPrefs, setSoundPrefs, soundLabel, useSoundPrefs, type Note, type ScanEvent } from "../lib/sound";
 import { Page } from "../design/table";
 
@@ -34,6 +35,7 @@ export default function Settings({ toast }: { toast: Toast }) {
           <Appearance />
           <RatesCard toast={toast} canEdit={isAdmin} />
         </div>
+        <SeasonCard />
         <SoundsCard />
         <Hotkeys />
       </div>
@@ -170,7 +172,103 @@ function Appearance() {
   );
 }
 
-function CardHead({ icon, title, hint, right }: { icon: ReactNode; title: string; hint?: string; right?: ReactNode }) {
+// --- Сезонная анимация ------------------------------------------------------------------------
+
+type Part = [cls: string, style: CSSProperties];
+
+/** Частицы мини-сцены: позиции и тайминги детерминированы — превью одинаковое при каждом открытии. */
+function parts(kind: string, n: number, seed: number): Part[] {
+  const r = (i: number, k: number) => {
+    const v = Math.sin(seed * 97.3 + i * 13.7 + k * 7.1) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  return Array.from({ length: n }, (_, i): Part => [
+    kind,
+    {
+      ["--x" as string]: (4 + r(i, 1) * 88).toFixed(1) + "%",
+      ["--d" as string]: (-r(i, 2) * 7).toFixed(2) + "s",
+      ["--t" as string]: (kind === "sn" ? 3.2 : 4.4) + r(i, 3) * 2.6 + "s",
+      ["--s" as string]: (0.6 + r(i, 4) * 0.8).toFixed(2),
+      ["--r" as string]: Math.round(r(i, 5) * 360) + "deg",
+    },
+  ]);
+}
+
+const SCENE: Record<SeasonPref, Part[]> = {
+  auto: [...parts("sn", 3, 1), ...parts("pt", 2, 2), ...parts("mt", 2, 3), ...parts("lf", 2, 4)],
+  winter: parts("sn", 14, 5),
+  spring: parts("pt", 8, 6),
+  summer: parts("mt", 9, 7),
+  autumn: parts("lf", 7, 8),
+  off: [],
+};
+
+const SEASON_TILES: { k: SeasonPref; label: string; cap: string; d: string[] }[] = [
+  { k: "auto", label: "Авто", cap: "по дате", d: ["M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z", "M19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z", "M5 16.5l.5 1.2 1.2.5-1.2.5L5 20l-.5-1.3-1.2-.5 1.2-.5z"] },
+  { k: "winter", label: "Зима", cap: "снег и сугробы", d: ["M12 2v20", "M3.3 7l17.4 10", "M20.7 7L3.3 17", "M9.5 4.2 12 6.7l2.5-2.5", "M9.5 19.8 12 17.3l2.5 2.5", "M4.1 10.3l3.4-.9-.9-3.4", "M19.9 13.7l-3.4.9.9 3.4", "M6.6 17.4l.9-3.4-3.4-.9", "M17.4 6.6l-.9 3.4 3.4.9"] },
+  { k: "spring", label: "Весна", cap: "лепестки сакуры", d: ["M12 14.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z", "M12 9.8C10.2 6 10.7 3.5 12 3.5s1.8 2.5 0 6.3", "M14.2 12c3.8-1.8 6.3-1.3 6.3 0s-2.5 1.8-6.3 0", "M12 14.2c1.8 3.8 1.3 6.3 0 6.3s-1.8-2.5 0-6.3", "M9.8 12C6 13.8 3.5 13.3 3.5 12S6 10.2 9.8 12"] },
+  { k: "summer", label: "Лето", cap: "тёплые искры", d: ["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"] },
+  { k: "autumn", label: "Осень", cap: "листопад", d: ["M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10z", "M2 21c0-3 1.9-5.4 5.2-6.1"] },
+  { k: "off", label: "Выкл", cap: "без анимации", d: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M5.7 5.7l12.6 12.6"] },
+];
+
+const SEASON_NAME: Record<Season, string> = { winter: "зима", spring: "весна", summer: "лето", autumn: "осень" };
+const pathsOf = (d: string[]) => d.map((p): [string, Record<string, unknown>] => ["path", { d: p }]);
+
+/** Сезонная анимация — отдельным блоком: плитки с живыми мини-сценами каждого сезона. */
+function SeasonCard() {
+  const { season, setSeason } = usePrefs();
+  const cur = seasonOf();
+  const shown: SeasonPref = season === "auto" ? cur : season;
+  const icon = SEASON_TILES.find((t) => t.k === shown) ?? SEASON_TILES[0];
+  return (
+    <section className="ov-card s2-card s2-sea">
+      <CardHead
+        icon={<Svg paths={pathsOf(icon.d)} size={15} sw={1.9} />}
+        title="Сезонная анимация"
+        hint={<>Фон приложения по времени года<span className="s2-sea-dk"> · в этом браузере</span></>}
+        right={
+          <span className={"s2-sea-now " + shown}>
+            <i aria-hidden />
+            {shown === "off" ? "выключена" : season === "auto" ? <><span className="s2-sea-dk">сейчас </span>{SEASON_NAME[cur]}</> : SEASON_NAME[shown as Season]}
+          </span>
+        }
+      />
+      <div className="s2-sea-grid" role="radiogroup" aria-label="Сезонная анимация">
+        {SEASON_TILES.map((o) => {
+          const on = season === o.k;
+          return (
+            <button key={o.k} type="button" role="radio" aria-checked={on} onClick={() => setSeason(o.k)} className={"s2-sea-t " + o.k + (on ? " on" : "")}>
+              <span className="s2-sea-pv" aria-hidden>
+                {SCENE[o.k].map(([cls, st], i) => (
+                  <i key={i} className={cls} style={st} />
+                ))}
+                <span className="s2-sea-ic">
+                  <Svg paths={pathsOf(o.d)} size={20} sw={1.7} />
+                  {o.k === "winter" && (
+                    // снежная шапка на значке: по дуге круга, снизу — неровный край
+                    <svg className="s2-sea-cap" viewBox="0 0 44 16">
+                      <path d="M4.2 14.2C6 7.6 13 3 22 3s16 4.6 17.8 11.2c-2.2-1.9-4.6-1.2-6.4-2.2-2.1 1.6-5 1.7-7.2.4-2.4 1.6-5.6 1.6-8 .1-2.3 1.4-5 1.2-7-.2-1.9 1.3-4.6 1.1-7 1.9z" />
+                    </svg>
+                  )}
+                </span>
+                <span className="s2-sea-ck">
+                  <Svg paths={I_CHECK} size={10} sw={3.2} />
+                </span>
+              </span>
+              <span className="s2-sea-tx">
+                <b>{o.label}</b>
+                <small>{o.k === "auto" ? <><span className="s2-sea-dk">по дате · </span>сейчас {SEASON_NAME[cur]}</> : o.cap}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function CardHead({ icon, title, hint, right }: { icon: ReactNode; title: string; hint?: ReactNode; right?: ReactNode }) {
   return (
     <div className="s2-h">
       <span className="s2-h-ic">{icon}</span>

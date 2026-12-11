@@ -68,8 +68,12 @@ export default function Select<V extends string>({
     const r = el.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const w = Math.min(Math.max(r.width, menuMinWidth), vw - 16);
-    const left = Math.max(8, Math.min(r.left, vw - w - 8));
+    // На мобилке меню не уже 220px и прижимается к правому краю кнопки, если она справа.
+    const mob = vw <= 600;
+    const w = mob ? Math.min(Math.max(r.width, 240), vw - 24) : Math.min(Math.max(r.width, menuMinWidth), vw - 16);
+    const left = mob
+      ? Math.max(12, Math.min(r.left + r.width / 2 > vw / 2 ? r.right - w : r.left, vw - w - 12))
+      : Math.max(8, Math.min(r.left, vw - w - 8));
     const below = vh - r.bottom - GAP - 8;
     const above = r.top - GAP - 8;
     const want = Math.min(MENU_MAX, options.length * 34 + 10);
@@ -229,9 +233,12 @@ export default function Select<V extends string>({
             ref={menu}
             id={id}
             role="listbox"
+            className="sel-menu"
             style={mix(
               "position:fixed;z-index:95;overflow-y:auto;padding:4px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px rgba(15,18,25,.16),0 2px 6px rgba(15,18,25,.06);animation:pop .12s ease",
-              { left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, width: "max-content", maxWidth: window.innerWidth - pos.left - 8, maxHeight: pos.maxHeight }
+              window.innerWidth <= 600
+                ? { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight }
+                : { left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, width: "max-content", maxWidth: window.innerWidth - pos.left - 8, maxHeight: pos.maxHeight }
             )}
           >
             {options.map((o, i) => {
@@ -240,6 +247,8 @@ export default function Select<V extends string>({
                 <div
                   key={o.value}
                   data-i={i}
+                  data-empty={o.value === "" ? "" : undefined}
+                  className={"sel-opt" + (on ? " on" : "") + (i === active ? " act" : "")}
                   role="option"
                   aria-selected={on}
                   onPointerMove={() => active !== i && setActive(i)}
@@ -251,8 +260,8 @@ export default function Select<V extends string>({
                   })}
                 >
                   {o.dot && <span style={mix("width:7px;height:7px;border-radius:50%;flex:none", { background: o.dot })} />}
-                  <span style={css("flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{o.label}</span>
-                  {o.hint && <span style={css("flex:none;font-size:11.5px;color:var(--text-4);font-weight:400")}>{o.hint}</span>}
+                  <span className="sel-l" style={css("flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis")}>{o.label}</span>
+                  {o.hint && <span className="sel-hint" style={css("flex:none;font-size:11.5px;color:var(--text-4);font-weight:400")}>{o.hint}</span>}
                   <svg
                     width="14"
                     height="14"
@@ -262,6 +271,7 @@ export default function Select<V extends string>({
                     strokeWidth="2.4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    className="sel-ck"
                     style={mix("flex:none", { visibility: on ? "visible" : "hidden", color: "var(--accent)" })}
                   >
                     <path d="M20 6 9 17l-5-5" />

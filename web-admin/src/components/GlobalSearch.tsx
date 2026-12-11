@@ -120,6 +120,7 @@ export default function GlobalSearch({ finder, onDone }: { finder?: boolean; onD
     openAt(Math.min(hi, Math.max(0, total - 1)));
   }
 
+  const narrow = finder && window.matchMedia("(max-width: 600px)").matches;
   return (
     <div ref={boxRef} className={finder ? "gs-finder gs-root" : "gs-root"} style={finder ? undefined : css("position:relative;width:280px")}>
       <span className={finder ? "gs-ico" : undefined} style={finder ? undefined : css("position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--text-4);display:flex")}>
@@ -145,15 +146,22 @@ export default function GlobalSearch({ finder, onDone }: { finder?: boolean; onD
             else setOpen(false);
           }
         }}
-        placeholder={finder ? "Имя, телефон, код товара или название…" : "Имя, телефон, код, товар…  Ctrl+K"}
+        placeholder={finder ? (narrow ? "Имя, телефон или код товара" : "Имя, телефон, код товара или название…") : "Имя, телефон, код, товар…  Ctrl+K"}
         className={finder ? "gs-input" : undefined}
         style={finder ? undefined : css("width:100%;height:34px;padding:0 10px 0 30px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font-size:12.5px;outline:none")}
       />
       {finder && <kbd className="gs-esc">Esc</kbd>}
+      {finder && (
+        <button type="button" className="gs-x" onClick={() => onDone?.()} aria-label="Закрыть поиск">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden>
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      )}
       {finder && term.length < 2 && (
         <p className="gs-hint">
           <Svg paths={I_SEARCH} size={14} sw={2} />
-          Начните печатать — от 2 символов: имя или телефон клиента, код или название товара
+          Начните печатать — от 2 символов<span className="gs-hint-x">: имя или телефон клиента, код или название товара</span>
         </p>
       )}
 
@@ -174,7 +182,11 @@ export default function GlobalSearch({ finder, onDone }: { finder?: boolean; onD
               <span>
                 <Svg paths={I_SEARCH} size={18} sw={2} />
               </span>
-              Ничего не найдено по «{term}»
+              <span className="gs-none-w">Ничего не найдено по «{term}»</span>
+              <b className="gs-none-m">Ничего не нашли</b>
+              <small className="gs-none-m">
+                по запросу <q>{term}</q>
+              </small>
             </div>
           ) : (
             <>
@@ -194,7 +206,8 @@ export default function GlobalSearch({ finder, onDone }: { finder?: boolean; onD
                       <span className="gs-t">
                         <b>{c.name}</b>
                         <small>
-                          <span className="m">{c.phone || "без телефона"}</span> · {c.items} тов.
+                          <span className="m">{c.phone || "без телефона"}</span>
+                          <span className="gs-more"> · {c.items} тов.</span>
                         </small>
                       </span>
                       <span className="gs-r">
@@ -218,7 +231,8 @@ export default function GlobalSearch({ finder, onDone }: { finder?: boolean; onD
                         <span className="gs-t">
                           <b>{i.name}</b>
                           <small>
-                            {i.customer_name} · <span className="m">{i.code || "без кода"}</span>
+                            <span className="gs-more">{i.customer_name} · </span>
+                            <span className="m">{i.code || "без кода"}</span>
                           </small>
                         </span>
                         <span className="gs-r">

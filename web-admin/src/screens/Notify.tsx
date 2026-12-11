@@ -21,7 +21,7 @@ import { I_CHECK, I_SEARCH, Svg } from "../design/icons";
 import { Page } from "../design/table";
 import { HButton, ModalError, ModalShell, btnGhost, btnPrimary, useModalClose } from "../design/ui";
 import { dateTime, som } from "../lib/cargo";
-import { emit, useRefresh } from "../lib/events";
+import { emit, openItem, useRefresh } from "../lib/events";
 import { HomeHead } from "./overview/Home";
 
 type Toast = (kind: "success" | "error", text: string) => void;
@@ -124,7 +124,7 @@ export default function Notify({ toast }: { isDesktop?: boolean; toast: Toast })
             <Ring pct={share} label="уведомлены" dark />
           </div>
           <Kpi icon={I.sent} label="Уведомлены, ждём" value={data && String(sent.length)} sub="ещё не забрали товар" ring={data ? share : undefined} onClick={() => setTab("sent")} />
-          <Kpi icon={I.scale} label="Возьмём за вес" value={data && som(pendingWeight)} sub={data ? `${som(data.tariff.weight_rate_som)} за 1 кг · на «Выдаче»` : ""} />
+          <Kpi icon={I.scale} label="Возьмём за вес" value={data && som(pendingWeight)} sub={data ? `${som(data.tariff.weight_rate_som)} за 1 кг · на «Выдаче»` : ""} ring={data ? pc(pendingWeight, pendingWeight + stockDebt) : undefined} ringClass="m-only" />
           <Kpi icon={I.wallet} label="Долг за товар" value={data && som(stockDebt)} sub="на складе, не оплачено" ring={data ? pc(stockDebt, stockSale) : undefined} />
           <AddressCard value={data?.pickup_address ?? null} canEdit={isAdmin} toast={toast} onSaved={load} />
         </section>
@@ -204,10 +204,10 @@ export default function Notify({ toast }: { isDesktop?: boolean; toast: Toast })
 
 /** Кольцо доли: тонкое, с процентом внутри. */
 /** Доля — «водой» в скруглённом окошке: уровень = процент, поверхность мягко колышется. */
-function Ring({ pct, label, dark }: { pct: number; label: string; dark?: boolean }) {
+function Ring({ pct, label, dark, className }: { pct: number; label: string; dark?: boolean; className?: string }) {
   const y = (1 - Math.max(0, Math.min(100, pct)) / 100) * 46;
   return (
-    <span className={"nf-wave" + (dark ? " dark" : "")} title={`${pct}% ${label}`}>
+    <span className={"nf-wave" + (dark ? " dark" : "") + (className ? " " + className : "")} title={`${pct}% ${label}`}>
       <svg viewBox="0 0 64 52" preserveAspectRatio="none" aria-hidden>
         <g className="lvl" style={{ transform: `translateY(${y}px)` }}>
           <path className="w2" d="M0 6 Q8 1 16 6 T32 6 T48 6 T64 6 T80 6 T96 6 T112 6 T128 6 V70 H0Z" />
@@ -219,7 +219,7 @@ function Ring({ pct, label, dark }: { pct: number; label: string; dark?: boolean
   );
 }
 
-function Kpi({ icon, label, value, sub, ring, onClick }: { icon: string[]; label: string; value?: string | null; sub: string; ring?: number; onClick?: () => void }) {
+function Kpi({ icon, label, value, sub, ring, ringClass, onClick }: { icon: string[]; label: string; value?: string | null; sub: string; ring?: number; ringClass?: string; onClick?: () => void }) {
   const body = (
     <>
       <span className="nf-k-i">
@@ -230,7 +230,7 @@ function Kpi({ icon, label, value, sub, ring, onClick }: { icon: string[]; label
         {value == null ? <span className="sk" style={{ width: "60%", height: 20, margin: "3px 0" }} /> : <b>{<CountUp text={value} />}</b>}
         <em>{sub}</em>
       </span>
-      {ring !== undefined && <Ring pct={ring} label={label.toLowerCase()} />}
+      {ring !== undefined && <Ring pct={ring} label={label.toLowerCase()} className={ringClass} />}
     </>
   );
   return onClick ? (
@@ -304,23 +304,66 @@ const letters = (name: string) =>
     .map((w) => w[0].toUpperCase())
     .join("") || "?";
 
+/** Оплата товара словами: целиком не оплачен — «не оплачен»; долг — только когда оплатили часть. */
+const payNote = (sale: number, debt: number) =>
+  sale <= 0 ? "только вес" : debt <= 0 ? "оплачено" : debt >= sale ? "не оплачен" : `долг ${som(debt)}`;
+
 function ClientRow({ r, i, active, onClick }: { r: NotifyRow; i: number; active: boolean; onClick: () => void }) {
   const st = STATUS[r.status];
   const days = r.first_arrived ? Math.max(0, Math.floor((Date.now() - new Date(r.first_arrived).getTime()) / 86400000)) : 0;
+  // Телефон: товары клиента раскрываются язычком снизу (на компьютере обёртка не видна).
+  const [open, setOpen] = useState(false);
   return (
-    <button type="button" className={"nf-row" + (active ? " on" : "")} onClick={onClick} style={{ animationDelay: `${Math.min(i, 10) * 25}ms` }}>
-      <span className="rx-av">{letters(r.name)}</span>
-      <span className="nf-row-m">
-        <b>{r.name}</b>
-        <small>
-          {r.items.length} {plural(r.items.length, "товар", "товара", "товаров")} · {days === 0 ? "с сегодня" : `${days} ${plural(days, "день", "дня", "дней")}`}
-        </small>
-      </span>
-      <span className="nf-row-r">
-        <span className={"rx-pill-st " + st.dot}>{r.status === "more" ? `+${r.fresh} новых` : st.label}</span>
-        <small>{r.stock_debt > 0 ? `долг ${som(r.stock_debt)}` : "оплачено"}</small>
-      </span>
-    </button>
+    <div className={"nf-rx" + (open ? " open" : "") + (active ? " on" : "")}>
+      <button type="button" className={"nf-row" + (active ? " on" : "")} onClick={onClick} style={{ animationDelay: `${Math.min(i, 10) * 25}ms` }}>
+        <span className="rx-av">{letters(r.name)}</span>
+        <span className="nf-row-m">
+          <b>{r.name}</b>
+          <small>
+            {r.items.length} {plural(r.items.length, "товар", "товара", "товаров")} · {days === 0 ? "с сегодня" : `${days} ${plural(days, "день", "дня", "дней")}`}
+          </small>
+          <em className="nf-row-ph">{r.phone || "без телефона"}</em>
+        </span>
+        <span className="nf-row-r">
+          <span className={"rx-pill-st " + st.dot}>{r.status === "more" ? `+${r.fresh} новых` : st.label}</span>
+          <small className={r.stock_debt > 0 ? "owe" : ""}>{r.stock_debt > 0 ? `долг ${som(r.stock_debt)}` : "оплачено"}</small>
+        </span>
+        <span className="nf-row-sum">
+          <span>
+            {r.items.length} {plural(r.items.length, "товар", "товара", "товаров")}
+            <i>{days === 0 ? "с сегодня" : `${days} ${plural(days, "день", "дня", "дней")} на складе`}</i>
+          </span>
+          <span>
+            <b>{som(r.stock_sale)}</b>
+            <i className={r.stock_debt > 0 ? "owe" : ""}>{r.stock_debt > 0 ? `долг ${som(r.stock_debt)}` : "оплачено"}</i>
+          </span>
+        </span>
+      </button>
+      <button type="button" className="nf-rx-pull" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Скрыть товары" : "Показать товары"}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div className="nf-rx-acc">
+        <div className="nf-rx-in">
+          {r.items.map((it) => (
+            <div key={it.id} className="nf-rx-it" role="button" tabIndex={0} onClick={() => openItem(it.id)} onKeyDown={(e) => e.key === "Enter" && openItem(it.id)} title="Открыть карточку товара">
+              <span className="nf-rx-n">
+                <b>
+                  {it.name}
+                  {it.qty > 1 ? <em> × {it.qty}</em> : null}
+                </b>
+                <small>{it.code || "без кода"}</small>
+              </span>
+              <span className="nf-rx-s">
+                <b>{it.sale > 0 ? som(it.sale) : "—"}</b>
+                <small className={it.debt > 0 ? "owe" : ""}>{payNote(it.sale, it.debt)}</small>
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -338,6 +381,15 @@ function GhostRow({ i, faded }: { i: number; faded?: boolean }) {
 }
 
 // --- Уведомление -------------------------------------------------------------------------------------
+
+/** Подсказка-хвост для поля веса: «5» → «,00», «5,3» → «0» — сразу видно, что это килограммы с сотыми. */
+function weightGhost(v: string): string {
+  const t = v.trim();
+  if (!t || !/^\d+([.,]\d{0,2})?$/.test(t)) return "";
+  const m = t.match(/[.,](\d*)$/);
+  if (!m) return ",00";
+  return "0".repeat(2 - m[1].length);
+}
 
 /** Вес из поля: «1,07», «1.07» → кг до 0,01; пусто — null; ошибка — NaN. */
 function parseKg(v: string): number | null {
@@ -524,7 +576,7 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
   const oldItems = more ? row.items.filter((i) => i.notified) : [];
   const freshDebt = r2(freshItems.reduce((s, i) => s + i.debt, 0));
   const oldDebt = r2(oldItems.reduce((s, i) => s + i.debt, 0));
-  const message = useMemo(
+  const auto = useMemo(
     () =>
       more
         ? buildMessage({
@@ -553,6 +605,17 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [row, data.pickup_address, kgTotal, weightTotal, debt, total, canWeigh, kg, bad, weightSom]
   );
+  // Текст можно поправить вручную (карандаш у сообщения); смена клиента — снова авто-текст.
+  const [edited, setEdited] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const lastTap = useRef(0);
+  // Ширина пузыря при правке — та же, что была: текст не «расползается».
+  const [editW, setEditW] = useState<number | null>(null);
+  useEffect(() => {
+    setEdited(null);
+    setEditing(false);
+  }, [row.id]);
+  const message = edited ?? auto;
   const phone = waPhone(row.phone);
   const lastNotice = row.notices[0];
   const st = STATUS[row.status];
@@ -635,9 +698,12 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
           <span>{row.phone || "телефон не указан"}</span>
         </span>
         <span className="nf-head-st">
-          <span className={"rx-pill-st " + st.dot}>{row.status === "more" ? `Пришло ещё ${row.fresh}` : st.label}</span>
+          <span className={"rx-pill-st " + st.dot}>
+            <i className="nf-hs-l">статус</i>
+            {row.status === "more" ? `Пришло ещё ${row.fresh}` : st.label}
+          </span>
           <small>
-            {row.items.length} {plural(row.items.length, "товар", "товара", "товаров")} на складе · {som(row.stock_sale)}
+            <span className="nf-hs-n">{row.items.length} {plural(row.items.length, "товар", "товара", "товаров")}<i> на складе</i></span><span className="nf-hs-dot"> · </span><span className="nf-hs-s">{som(row.stock_sale)}</span>
           </small>
         </span>
       </header>
@@ -667,7 +733,7 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
                   <span className="nf-item-q">{i.qty} шт</span>
                   <span className="nf-item-s">
                     <b>{i.sale > 0 ? som(i.sale) : "—"}</b>
-                    <small>{i.sale <= 0 ? "только вес" : i.debt > 0 ? `долг ${som(i.debt)}` : "оплачено"}</small>
+                    <small>{payNote(i.sale, i.debt)}</small>
                   </span>
                 </div>
               ))}
@@ -689,7 +755,7 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
                       <span className="nf-item-q">{i.qty} шт</span>
                       <span className="nf-item-s">
                         <b>{i.sale > 0 ? som(i.sale) : "—"}</b>
-                        <small>{i.sale <= 0 ? "только вес" : i.debt > 0 ? `долг ${som(i.debt)}` : "оплачено"}</small>
+                        <small>{payNote(i.sale, i.debt)}</small>
                       </span>
                     </div>
                   ))}
@@ -744,11 +810,20 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
                       ? "введите вес числом, например 1,07"
                       : kg
                         ? `${fmtKg(kg)} кг × ${fmtNum(rateSom)} с${exactSom !== weightSom ? ` = ${som(exactSom)}, вверх до сома` : ""}`
-                        : `${fmtNum(rateSom)} с за 1 кг · без веса — только долг`}
+                        : (
+                          <>
+                            {fmtNum(rateSom)} с за 1 кг<span className="nf-w-hint"> · без веса — только долг</span>
+                          </>
+                        )}
                   </span>
                 </span>
                 <span className="nf-weight-in">
-                  <input ref={weightRef} value={weight} onChange={(e) => setWeight(e.target.value.replace(/[^\d.,\s]/g, ""))} inputMode="decimal" placeholder="0,00" aria-label="Вес посылки, кг" aria-invalid={bad} autoFocus={window.innerWidth > 1000} />
+                  <input ref={weightRef} value={weight} onChange={(e) => setWeight(e.target.value.replace(/[^\d.,\s]/g, ""))} inputMode="decimal" placeholder="0,00" aria-label="Вес посылки, кг" aria-invalid={bad} autoFocus={window.innerWidth > 1000} style={{ "--wch": weight.trim() ? weight.trim().length : 4 } as CSSProperties} />
+                  {weightGhost(weight) && (
+                    <span className="nf-w-ghost" aria-hidden>
+                      {weightGhost(weight)}
+                    </span>
+                  )}
                   <small>кг</small>
                 </span>
               </label>
@@ -779,9 +854,69 @@ function Composer({ row, data, toast, onChanged }: { row: NotifyRow; data: Notif
         <div className="nf-right">
           <div className="nf-chat" style={chatH ? { height: chatH + 28 } : undefined}>
             <div ref={chatIn} className="nf-chat-in">
-              <div className="nf-chat-day">сообщение клиенту</div>
-              <div className="nf-bubble">
-                {message}
+              <div className="nf-chat-day">
+                сообщение клиенту
+                {edited !== null && !editing && (
+                  <button type="button" className="nf-ed-reset" onClick={() => setEdited(null)}>
+                    вернуть авто
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className={"nf-ed-btn" + (editing ? " on" : "")}
+                onClick={() => setEditing((v) => !v)}
+                title={editing ? "Готово" : "Изменить текст"}
+                aria-label={editing ? "Готово" : "Изменить текст"}
+              >
+                {editing ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                )}
+              </button>
+              <div
+                className={"nf-bubble" + (editing ? " editing" : "")}
+                style={editing && editW ? { width: editW } : undefined}
+                onClick={(e) => {
+                  // Двойное нажатие (и мышью, и пальцем) — править текст.
+                  if (editing) return;
+                  const now = Date.now();
+                  if (now - lastTap.current < 350) {
+                    setEditW(e.currentTarget.getBoundingClientRect().width);
+                    setEditing(true);
+                  }
+                  lastTap.current = now;
+                }}
+              >
+                {editing ? (
+                  <textarea
+                    className="nf-bubble-ed"
+                    value={message}
+                    autoFocus
+                    rows={1}
+                    ref={(el) => {
+                      if (el) {
+                        el.style.height = "auto";
+                        el.style.height = el.scrollHeight + "px";
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      // Enter — сохранить; Shift+Enter — новая строка.
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        setEditing(false);
+                      }
+                    }}
+                    onChange={(e) => {
+                      setEdited(e.target.value);
+                      e.target.style.height = "auto";
+                      e.target.style.height = e.target.scrollHeight + "px";
+                    }}
+                  />
+                ) : (
+                  message
+                )}
                 <span className="nf-bubble-time">{new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} ✓✓</span>
               </div>
             </div>

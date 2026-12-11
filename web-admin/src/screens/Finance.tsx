@@ -306,10 +306,15 @@ export default function Finance({ toast }: { isDesktop: boolean; toast: Toast })
       <div className="ov fn2">
         <div className="wx-head">
           <HomeHead title="Финансы" />
+          <span className="fn2-range fn2-range-h">{range}</span>
           <div className="wx-head-r">
             {today && (
               <span className="ov-live fn2-live">
                 <span className="ov-live-dot" aria-hidden />
+                <span className="fn2-live-day" aria-hidden>
+                  <b>{new Date().getDate()}</b>
+                  <small>{new Date().toLocaleDateString("ru-RU", { month: "short" }).replace(".", "")}</small>
+                </span>
                 <em className="fn2-live-d">сегодня</em>
                 <span className="fn2-live-v">
                   <b>+{som(today.cash)}</b>
@@ -397,7 +402,7 @@ function Kpi({ m, data, prev, on, onClick, delay }: { m: (typeof METRICS)[number
   return (
     <button type="button" className={"fn2-k" + (on ? " on" : "")} onClick={onClick} aria-pressed={on} title={m.note(data)} style={{ animationDelay: `${delay * 50}ms` }}>
       <small>
-        {m.op && <i className="fn2-op">{m.op}</i>}
+        {m.op && <i className="fn2-op" data-op={m.op === "+" ? "plus" : m.op === "=" ? "eq" : "minus"}>{m.op}</i>}
         {m.label}
       </small>
       <b>
@@ -614,13 +619,13 @@ function BigChart({ m, data, prev, busy }: { m: (typeof METRICS)[number]; data: 
   const plus = dayVals.filter((v) => v > 0).length;
   const fmtS = (v: number) => (isNet ? signed(v) : fmt(m, v));
   const prevRange = prev ? spanText(prev.period.date_from, prev.period.date_to) : "";
-  type Stat = { ic: keyof typeof ST_IC; label: string; value: string; sub: string; strip?: boolean; extra?: string };
+  type Stat = { ic: keyof typeof ST_IC; label: string; value: string; sub: string; strip?: boolean; extra?: string; short?: string };
   const stats: Stat[] = isNet
     ? [
         { ic: "up", label: "Лучший день", value: iMax >= 0 ? signed(dayVals[iMax]) : "—", sub: dayOf(iMax) },
         { ic: "down", label: "Худший день", value: iMin >= 0 ? signed(dayVals[iMin]) : "—", sub: dayOf(iMin) },
-        { ic: "avg", label: "В среднем в день", value: nDays ? signed(Math.round(sumDays / nDays)) : "—", sub: `за ${nDays} ${plural(nDays, "день", "дня", "дней")}` },
-        { ic: "days", label: "Дней в плюсе", value: `${plus} из ${nDays}`, sub: "", strip: true, extra: `${pct(plus, nDays)}%` },
+        { ic: "avg", label: "В среднем в день", short: "В среднем", value: nDays ? signed(Math.round(sumDays / nDays)) : "—", sub: `за ${nDays} ${plural(nDays, "день", "дня", "дней")}` },
+        { ic: "days", label: "Дней в плюсе", short: "В плюсе", value: `${plus} из ${nDays}`, sub: "", strip: true, extra: `${pct(plus, nDays)}%` },
       ]
     : [];
 
@@ -775,7 +780,7 @@ function BigChart({ m, data, prev, busy }: { m: (typeof METRICS)[number]; data: 
             <>
               <i className={"fn2-cross" + (vis ? " on" : "")} style={{ left: `${x(hv)}%` }} />
               <i className={"fn2-dot" + (vis ? " on" : "")} style={{ left: `${x(hv)}%`, top: `${y(sm[hv])}%` }} />
-              <span className={"fn2-tip" + (x(hv) > 62 ? " r" : "") + (vis ? " on" : "")} style={{ left: `${x(hv)}%` }}>
+              <span className={"fn2-tip" + (x(hv) > 62 ? " r" : "") + (x(hv) > 50 ? " half" : "") + (vis ? " on" : "")} style={{ left: `${x(hv)}%` }}>
                 <small>{tipDay(G, hv)}</small>
                 <b>{fmtS(cur[hv])}</b>
                 {isNet ? (
@@ -836,15 +841,16 @@ function BigChart({ m, data, prev, busy }: { m: (typeof METRICS)[number]; data: 
               </svg>
             </span>
             <span className="fn2-st-t">
-              <small>{st.label}</small>
+              <small data-m={st.short}>{st.label}</small>
               <b>{st.value}</b>
               {st.strip ? (
-                <span className="fn2-strip-r">
+                <span className="fn2-strip-r" style={{ "--p": st.extra } as CSSProperties}>
                   <span className="fn2-strip" title={`${st.extra ? st.extra + " · " : ""}${size > 1 ? "по неделям" : "по дням"}: тёмные — в плюсе, серые — в минусе`}>
                     {curAll.map((v, i) => (
                       <i key={i} className={v > 0 ? "p" : v < 0 ? "m" : ""} />
                     ))}
                   </span>
+                  <em className="fn2-st-pc">{st.extra}</em>
                 </span>
               ) : (
                 <em>{st.sub}</em>
@@ -1124,6 +1130,7 @@ function Methods({ data }: { data: FinanceData }) {
         <div className="fn2-donut2">
           <svg viewBox="0 0 140 140" aria-hidden>
             <circle cx="70" cy="70" r={R} className="trk" />
+            <circle cx="70" cy="70" r="67" className="halo" />
             {total > 0 &&
               ms.map((x) => {
                 const len = (x.amount / total) * C;
@@ -1134,7 +1141,7 @@ function Methods({ data }: { data: FinanceData }) {
                     cy="70"
                     r={R}
                     className={"seg" + (hv === x.method ? " on" : hv ? " dim" : "")}
-                    style={{ stroke: tone(x.method), strokeDasharray: `${on ? Math.max(0.6, len - gap) : 0} ${C}`, strokeDashoffset: -off }}
+                    style={{ stroke: tone(x.method), strokeDasharray: `${on ? Math.max(0.6, len - gap) : 0} ${C}`, strokeDashoffset: -off, "--rd": `${on ? Math.max(0.01, len - 5 - 14) : 0}px ${C}px`, "--ro": `${-(off + 2.5 + 7)}px` } as CSSProperties}
                     onMouseEnter={() => setHv(x.method)}
                     onMouseLeave={() => setHv(null)}
                   />
@@ -1480,7 +1487,7 @@ function PayGroups({ from, to, onOpen }: { from: string; to: string; onOpen: (id
       })}
       <footer className="hx-foot od-foot fn2-pg-foot">
         <small>
-          {(page - 1) * PER + 1}–{Math.min(res.total_groups, page * PER)} из {res.total_groups} посещений · {res.total_payments} {plural(res.total_payments, "оплата", "оплаты", "оплат")} · {som(res.amount)}
+          {(page - 1) * PER + 1}–{Math.min(res.total_groups, page * PER)} из {res.total_groups}<span className="fn2-pg-more"> посещений · {res.total_payments} {plural(res.total_payments, "оплата", "оплаты", "оплат")} · {som(res.amount)}</span>
         </small>
         {pages > 1 && (
           <span className="hx-pages">

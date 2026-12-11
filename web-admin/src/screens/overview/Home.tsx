@@ -579,6 +579,19 @@ function Heat({ h, on }: { h: HomeBoard["heat"]; on: boolean }) {
   const max = Math.max(...vals, 0);
   const level = (v: number) => (v <= 0 || max <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((v / max) * 4))));
   const t = tip ? h.cells[tip.r][tip.c] : null;
+  // Подсказка не выходит за края карточки: сдвигаем её внутрь, хвостик остаётся над клеткой.
+  const tipRef = useRef<HTMLDivElement>(null);
+  const [tipDx, setTipDx] = useState(0);
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    const box = boxRef.current;
+    if (!el || !box || !tip) return;
+    const half = el.offsetWidth / 2;
+    const pad = 8;
+    const min = half + pad;
+    const max = box.clientWidth - half - pad;
+    setTipDx(tip.x < min ? min - tip.x : tip.x > max ? max - tip.x : 0);
+  }, [tip?.x, tip?.y, t?.arrived, t?.issued]);
   return (
     <section className="ov-card paper ov-heat-card" ref={boxRef}>
       <header className="ov-card-head">
@@ -609,7 +622,7 @@ function Heat({ h, on }: { h: HomeBoard["heat"]; on: boolean }) {
         ))}
       </div>
       {tip && t && (
-        <div className="ov-htip" style={{ left: tip.x, top: tip.y }}>
+        <div ref={tipRef} className="ov-htip" style={{ left: tip.x + tipDx, top: tip.y }}>
           <b>
             {t.arrived + t.issued ? `${t.arrived} принято · ${t.issued} выдано` : "тишина — ничего не было"}
           </b>
@@ -656,7 +669,17 @@ function Donut({ s, on }: { s: HomeBoard["stages"]; on: boolean }) {
   const biggest = segs.reduce((a, b) => (b.v > a.v ? b : a), segs[0]);
   const [hover, setHover] = useState<string | null>(null);
   const act = segs.find((x) => x.k === hover) ?? biggest;
-  const GAP = s.total > 0 && segs.filter((x) => x.v > 0).length > 1 ? 1.2 : 0;
+  // Скруглённые концы: половина толщины линии в единицах окружности (pathLength=100) + зазор.
+  const CAP = 2.05;
+  const GAP = s.total > 0 && segs.filter((x) => x.v > 0).length > 1 ? CAP * 2 + 1.6 : 0;
+  const capOff = GAP ? CAP : 0;
+  // Маленьким этапам — минимальная дуга, чтобы не налезали на соседей; большие чуть ужимаем.
+  const raw = segs.map((x) => (x.v / total) * 100);
+  const MIN = GAP ? GAP + 2.2 : 0;
+  const small = raw.map((l, i) => segs[i].v > 0 && l < MIN);
+  const need = raw.reduce((a, l, i) => a + (small[i] ? MIN - l : 0), 0);
+  const bigSum = raw.reduce((a, l, i) => a + (!small[i] && segs[i].v > 0 ? l : 0), 0);
+  const arcs = raw.map((l, i) => (small[i] ? MIN : segs[i].v > 0 && bigSum > 0 ? l - (need * l) / bigSum : l));
   // Волна по очереди — только при открытии; при смене периода сегменты едут все вместе.
   const first = useRef(true);
   useEffect(() => {
@@ -672,13 +695,6 @@ function Donut({ s, on }: { s: HomeBoard["stages"]; on: boolean }) {
       </h2>
       <div className="ov-donut-body">
         <div className="ov-donut-txt">
-          <p className="ov-big">
-            <CountUp text={String(s.total)} />
-          </p>
-          <p className="ov-kpi-meta">
-            <span className="ov-kpi-vs">к прошлому периоду</span>
-            <Delta v={s.delta} />
-          </p>
           <ul className="ov-legend">
             {segs.map((x) => (
               <li key={x.k}>
@@ -695,16 +711,18 @@ function Donut({ s, on }: { s: HomeBoard["stages"]; on: boolean }) {
         </div>
         <div className="ov-donut">
           <svg viewBox="0 0 160 160" role="img" aria-label="Товары по этапам">
+            <circle className="ov-donut-halo" cx="80" cy="80" r="74" />
             <circle className="ov-donut-track" cx="80" cy="80" r="62" />
+            <circle className="ov-donut-in" cx="80" cy="80" r="49" />
             {segs.map((x, i) => {
-              const len = (x.v / total) * 100;
+              const len = arcs[i];
               const from = start;
               start += len;
-              const shown = x.v > 0 ? Math.max(0, len - GAP) : 0;
+              const shown = x.v > 0 ? Math.max(0.01, len - GAP) : 0;
               return (
                 <circle
                   key={x.k}
-                  className={"ov-seg-c" + (hover && hover !== x.k ? " dim" : "")}
+                  className={"ov-seg-c" + (hover && hover !== x.k ? " dim" : "") + (hover === x.k ? " on" : "") + (x.v > 0 ? "" : " none")}
                   cx="80"
                   cy="80"
                   r="62"
@@ -712,7 +730,7 @@ function Donut({ s, on }: { s: HomeBoard["stages"]; on: boolean }) {
                   style={{
                     stroke: x.c,
                     strokeDasharray: `${on ? shown : 0} 100`,
-                    strokeDashoffset: -from,
+                    strokeDashoffset: -(from + capOff),
                     transitionDelay: first.current ? `${i * 120}ms` : "0ms",
                   }}
                 />
@@ -867,7 +885,11 @@ function AttentionCard({ t, on }: { t: HomeBoard["todo"]; on: boolean }) {
                 <small>{ok ? "" : x.unit}</small>
               </span>
               <span className="ov-task-s" title={ok ? x.done : x.sub}>
-                {ok ? x.done : x.sub}
+                {String(ok ? x.done : x.sub)
+                  .split(" · ")
+                  .map((part, k) => (
+                    <span key={k}>{part}</span>
+                  ))}
               </span>
               {x.bar !== undefined && (
                 <span className="ov-task-bar" title={x.barLabel}>

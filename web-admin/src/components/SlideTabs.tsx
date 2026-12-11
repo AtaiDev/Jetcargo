@@ -11,6 +11,8 @@ export default function SlideTabs<V extends string>({ value, onChange, options, 
     const put = () => {
       const b = el.querySelector<HTMLElement>("button.on");
       setTh(b ? { width: b.offsetWidth, transform: `translateX(${b.offsetLeft}px)`, opacity: 1 } : { opacity: 0 });
+      // Узкий экран: выбранная вкладка плавно встаёт в поле зрения.
+      if (b && el.scrollWidth > el.clientWidth + 1) el.scrollTo({ left: b.offsetLeft - (el.clientWidth - b.offsetWidth) / 2, behavior: "smooth" });
     };
     put();
     const ro = new ResizeObserver(put);
