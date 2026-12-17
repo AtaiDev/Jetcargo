@@ -1,0 +1,61 @@
+/**
+ * Починка копии базы в B2 перед восстановлением (вызывается из docker-entrypoint.sh).
+ *
+ * В Litestream 0.3.13 есть гонка: когда новый файл WAL ещё пуст, он отправляет в хранилище кусок
+ * в 0 байт под тем же именем, что и следующий настоящий кусок. Если пустой дошёл позже — он
+ * перекрывает настоящий, и восстановление падает: «cannot download wal …: EOF».
+ * B2 хранит прошлые версии файлов, поэтому:
+ *  - под пустым куском есть непустая версия — копируем её наверх (ничего не удаляя);
+ *  - пустой кусок последний в своём поколении и других версий нет — данных в нём не было, убираем;
+ *  - иначе ничего не трогаем и выходим с кодом 2: часть данных потеряна, решать человеку.
+ *
+ *   node scripts/heal-replica.mjs          — починить
+ *   node scripts/heal-replica.mjs --check  — только показать, ничего не меняя
+ */
+import { authorize, call, env } from "./b2.mjs";
+
+const ROOT = "jetcargo/app.db/generations/";
+const check = process.argv.includes("--check");
+
+const auth = await authorize();
+const bucketName = env("B2_BUCKET");
+const { buckets } = await call(auth, "b2_list_buckets", { accountId: auth.accountId, bucketName });
+if (!buckets?.length) throw new Error(`B2: бакет ${bucketName} не найден`);
+const { bucketId } = buckets[0];
+
+// Только текущие версии: удалённые и перекрытые копятся месяцами, а каждый запрос списка идёт в дневной лимит.
+const wal = [];
+let startFileName;
+do {
+  const r = await call(auth, "b2_list_file_names", { bucketId, prefix: ROOT, maxFileCount: 1000, startFileName });
+  for (const f of r.files) {
+    const m = f.fileName.slice(ROOT.length).match(/^([0-9a-f]{16})\/wal\/([0-9a-f]{8})_([0-9a-f]{8})\.wal\.lz4$/);
+    if (m) wal.push({ gen: m[1], pos: `${m[2]}_${m[3]}`, name: f.fileName, size: f.contentLength });
+  }
+  startFileName = r.nextFileName ?? undefined;
+} while (startFileName);
+
+const last = new Map();
+for (const w of wal) if (w.size > 0 && w.pos > (last.get(w.gen) ?? "")) last.set(w.gen, w.pos);
+
+let lost = 0;
+const empty = wal.filter((w) => w.size === 0);
+for (const w of empty) {
+  const { files } = await call(auth, "b2_list_file_versions", { bucketId, prefix: w.name, maxFileCount: 100 });
+  const uploads = files.filter((f) => f.fileName === w.name && f.action === "upload").sort((a, b) => b.uploadTimestamp - a.uploadTimestamp);
+  const good = uploads.find((f) => f.contentLength > 0);
+  const at = `${w.gen}/${w.pos}`;
+  if (good) {
+    if (!check) await call(auth, "b2_copy_file", { sourceFileId: good.fileId, fileName: w.name });
+    console.log(`Копия базы: ${at} пуст, ${check ? "есть" : "возвращена"} прошлая версия (${good.contentLength} байт)`);
+  } else if (w.pos > (last.get(w.gen) ?? "")) {
+    // Все пустые версии: иначе из-под удалённой всплывёт следующая такая же.
+    if (!check) for (const f of uploads) await call(auth, "b2_delete_file_version", { fileId: f.fileId, fileName: w.name });
+    console.log(`Копия базы: ${at} — пустой последний кусок, данных в нём не было${check ? "" : ", убран"}`);
+  } else {
+    lost++;
+    console.error(`Копия базы: ${at} пуст, целой версии нет — нужна ручная проверка`);
+  }
+}
+console.log(`Копия базы проверена: файлов WAL ${wal.length}, пустых ${empty.length}${lost ? `, без целой версии ${lost}` : ""}`);
+if (lost) process.exitCode = 2;

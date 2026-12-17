@@ -16,13 +16,17 @@ export function env(name) {
 export async function authorize() {
   const basic = Buffer.from(`${env("B2_KEY_ID")}:${env("B2_APP_KEY")}`).toString("base64");
   const r = await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", { headers: { Authorization: `Basic ${basic}` } });
-  if (!r.ok) throw new Error(`B2: вход не удался (${r.status}) — проверьте keyID и applicationKey`);
+  if (!r.ok) {
+    const { code = "" } = await r.json().catch(() => ({}));
+    const why = code.includes("cap_exceeded") ? "исчерпан дневной лимит Backblaze (Caps & Alerts)" : "проверьте keyID и applicationKey";
+    throw new Error(`B2: вход не удался (${r.status} ${code}) — ${why}`);
+  }
   const j = await r.json();
   const s = j.apiInfo.storageApi;
   return { accountId: j.accountId, token: j.authorizationToken, apiUrl: s.apiUrl, downloadUrl: s.downloadUrl, s3ApiUrl: s.s3ApiUrl };
 }
 
-async function call(auth, method, body) {
+export async function call(auth, method, body) {
   const r = await fetch(`${auth.apiUrl}/b2api/v3/${method}`, { method: "POST", headers: { Authorization: auth.token }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`B2 ${method}: ${r.status} ${await r.text()}`);
   return r.json();
