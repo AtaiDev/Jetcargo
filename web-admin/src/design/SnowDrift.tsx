@@ -139,6 +139,16 @@ const SKIP = ".md-overlay, [role=dialog], [role=listbox], [role=menu], [role=too
 const FLOAT = SKIP + ", .ch-menu, .ch-finder, .ch-tip";
 /** Модальные окна и меню профиля: свой слой над затемнением и шапкой (z 72), но под выпадающими списками (z 95). */
 const MODAL = ".md-overlay > [role=dialog], .ch-menu";
+/**
+ * Подсказки, всплывающие окошки (календарь, время), меню и списки: холсты снега лежат поверх
+ * страницы и окон, поэтому на месте каждого открытого такого слоя снег вырезается (см. cutPops).
+ * Берутся только слои с position: absolute/fixed; подсказки на ::after — по атрибуту data-tip.
+ * Сами модальные окна (POP_SKIP) — нет: снег на них лежит шапкой, как на блоках страницы.
+ */
+const POP_SEL =
+  "[role=tooltip], [role=menu], [role=listbox], [role=dialog], [role=status], [role=alert], [class*='tip'], [class*='pop'], [class*='toast'], [class*='drop'], [class*='menu']";
+const POP_SKIP = MODAL + ", .md-overlay, .md-dialog, .ch-finder";
+type Pop = { el: Element; cs: CSSStyleDeclaration; pseudo: boolean };
 const LVL_KEY = "rb_snow_lvl";
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -952,6 +962,7 @@ export default function SnowDrift() {
     const chunks: Chunk[] = [];
     let main: HTMLElement | null = null;
     let dockEl: Element | null = null;
+    let pops: Pop[] = [];
     // компьютерная раскладка: снег и на мелочи вне блоков (панели инструментов, поиск, чипы)
     let desk = false;
     // открыто модальное окно — хлопья рисуются поверх затемнения
@@ -1527,6 +1538,15 @@ export default function SnowDrift() {
         inner(d, r, 3);
       }
       modal = mz;
+
+      pops = [];
+      for (const el of document.querySelectorAll(POP_SEL)) {
+        if (pops.length >= 80) break;
+        if (el.matches(POP_SKIP) || el.closest(".ch-menu, .app-drift")) continue;
+        const cs = getComputedStyle(el);
+        if (cs.position === "absolute" || cs.position === "fixed") pops.push({ el, cs, pseudo: false });
+      }
+      for (const el of document.querySelectorAll("[data-tip]")) pops.push({ el, cs: getComputedStyle(el, "::after"), pseudo: true });
 
       list = next;
       if (resample) {
@@ -2455,6 +2475,69 @@ export default function SnowDrift() {
       }
       fx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (mode === "summer" && alpha > 0) flyTick(fx, dt, now);
+      cutPops(pgOn);
+    };
+
+    /** Открытые подсказки и всплывающие окошки — поверх снега: вырезаем их место из всех холстов. */
+    const holes: [number, number, number, number, number][] = [];
+    const cutPops = (pgOn: boolean) => {
+      holes.length = 0;
+      for (const { el, cs, pseudo } of pops) {
+        if (!el.isConnected) continue;
+        let x: number, y: number, w: number, h: number;
+        if (pseudo) {
+          // подсказка на ::after: видна при наведении или фокусе; left/top — от внутреннего края
+          // ближайшего позиционированного предка (сама кнопка или выше)
+          if (cs.content === "none" || cs.display === "none" || !el.matches(":hover, :focus-visible")) continue;
+          let cb: Element = el;
+          for (let p: Element | null = el; p; p = p.parentElement) {
+            const st = getComputedStyle(p);
+            cb = p;
+            if (st.position !== "static" || st.transform !== "none") break;
+          }
+          const r = cb.getBoundingClientRect();
+          // width/height в стилях — без отступов и рамки (box-sizing: content-box)
+          const px = (v: string) => parseFloat(v) || 0;
+          const box = cs.boxSizing !== "border-box";
+          w = px(cs.width) + (box ? px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth) : 0);
+          h = px(cs.height) + (box ? px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth) : 0);
+          x = r.left + cb.clientLeft + parseFloat(cs.left);
+          y = r.top + cb.clientTop + parseFloat(cs.top);
+          if (!(w > 0 && h > 0 && isFinite(x) && isFinite(y))) continue;
+        } else {
+          const r = el.getBoundingClientRect();
+          if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > vh || (r.width > vw * 0.9 && r.height > vh * 0.6)) continue;
+          if (cs.visibility !== "visible") continue;
+          // прозрачный слой или его обёртка (показ по наведению через opacity) — не открыт
+          let hidden = false;
+          for (let p: Element | null = el, i = 0; p && i < 4 && !hidden; p = p.parentElement, i++) if (+getComputedStyle(p).opacity < 0.1) hidden = true;
+          if (hidden) continue;
+          x = r.left;
+          y = r.top;
+          w = r.width;
+          h = r.height;
+        }
+        if (+cs.opacity < 0.1) continue;
+        holes.push([x - 1, y - 1, w + 2, h + 2, Math.min(parseFloat(cs.borderTopLeftRadius) || 0, h / 2, w / 2)]);
+      }
+      if (!holes.length) return;
+      const cut = (x: CanvasRenderingContext2D) => {
+        x.save();
+        x.globalCompositeOperation = "destination-out";
+        x.globalAlpha = 1;
+        x.beginPath();
+        for (const [hx, hy, hw, hh, hr] of holes) x.roundRect(hx, hy, hw, hh, hr);
+        x.fill();
+        x.restore();
+      };
+      for (const x of [a, b, m]) {
+        x.setTransform(dpr, 0, 0, dpr, 0, 0);
+        cut(x);
+      }
+      if (pgOn) {
+        q.setTransform(dpr, 0, 0, dpr, -pgX * dpr, -pgY * dpr);
+        cut(q);
+      }
     };
 
     const start = () => {
