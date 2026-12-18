@@ -14,6 +14,7 @@ import multer from "multer";
 import { CORS_ORIGINS, DB_FILE, HOST, IS_PUBLIC, PORT, PUBLIC_HOSTS } from "./config";
 import { isTestDb, setup } from "./db";
 import { requireAuth } from "./domain";
+import { handoffRouter, startHandoff, writeGuard } from "./handoff";
 import { authRouter } from "./routes/auth";
 import { batchesRouter } from "./routes/batches";
 import { customersRouter } from "./routes/customers";
@@ -70,6 +71,10 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
+// Обновление без потери данных (см. handoff.ts): служебные адреса — до заморозки изменений.
+app.use(handoffRouter);
+app.use(writeGuard);
+
 const api = express.Router();
 api.use(authRouter); // вход/refresh — без токена, остальное внутри защищено само
 // Какая это база — панель показывает полосу «Тестовая среда» ещё до входа.
@@ -102,7 +107,14 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ detail: "Внутренняя ошибка сервера" });
 });
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`API: http://${HOST}:${PORT}/api/v1  (база: ${DB_FILE})`);
   console.log(isTestDb() ? "Среда: ТЕСТОВАЯ — копия на этом компьютере, рабочая база не затрагивается" : "Среда: рабочая база");
+  startHandoff();
+});
+
+// Остановка (хостинг шлёт SIGTERM): дать закончиться начатым запросам, потом Litestream досылает копию.
+process.once("SIGTERM", () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 20_000).unref();
 });
