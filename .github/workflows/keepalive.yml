@@ -1,19 +1,46 @@
-# «Будильник» для бесплатного backend на Render: без запросов он засыпает через
-# 15 минут, и первый запрос потом ждёт ~1 минуту. Проверка раз в 10 минут не даёт уснуть.
+# «Будильник» для бесплатного backend на Render: без запросов он засыпает через 15 минут,
+# и первый вход потом ждёт ~1 минуту. Расписание GitHub ненадёжно (запуски с задержкой в часы),
+# поэтому одна задача стучится в сервер каждые 5 минут почти 6 часов (предел GitHub для задачи),
+# а в конце запускает следующую. Расписание — запасной вход, если цепочка прервётся.
+# Репозиторий публичный — минуты GitHub Actions для него бесплатны.
 # Адрес задаётся переменной репозитория API_HEALTH_URL (…/health); пока её нет — ничего не делает.
 name: Keep backend awake
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+  # Запустить сразу после изменения этого файла.
+  push:
+    branches: [main]
+    paths: [.github/workflows/keepalive.yml]
 
-permissions: {}
+permissions:
+  actions: write # запустить следующую задачу цепочки
+
+# Всегда одна задача; новая ждёт, пока закончится текущая.
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     if: ${{ vars.API_HEALTH_URL != '' }}
+    timeout-minutes: 355
     steps:
-      - name: Ping
-        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 "${{ vars.API_HEALTH_URL }}"
+      - name: Ping every 5 minutes
+        env:
+          URL: ${{ vars.API_HEALTH_URL }}
+        run: |
+          end=$((SECONDS + 345 * 60))
+          while [ "$SECONDS" -lt "$end" ]; do
+            curl -sS --retry 3 --retry-delay 20 --max-time 90 -o /dev/null -w "$(date -u +%H:%M) %{http_code} %{time_total}s\n" "$URL" || echo "$(date -u +%H:%M) нет ответа"
+            sleep 300
+          done
+
+      - name: Start the next run
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run keepalive.yml -R "$GITHUB_REPOSITORY" --ref main
